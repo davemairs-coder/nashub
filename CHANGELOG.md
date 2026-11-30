@@ -2,6 +2,34 @@
 
 Newest first. Started at 4.16.0.
 
+## 5.0.3 — 2026-11-26 — family can join from the invite link, and the Join screen says so
+
+Asked for by Dave (2026-11-26): a family member who tapped "Join with a sync code" on the welcome screen hit "Set your sync server first" and a box asking for a workers.dev address.
+
+**Why:** since 5.0.0 a sync code only works once the phone knows the group's sync server, and only the invite link carries that address. So the family path, the whole point of Group Sync, dead ended for people who are not technical.
+
+- **Join screen.** With no sync server set it now says, on the screen: "Ask whoever invited you to send the invite link. It sets everything up in one tap." The code box also takes a pasted invite link (same "Only continue if someone you trust sent it" question for a new server as tapping the link). "I have the server address" opens the old Sync server box, so nobody loses that path. With a server set, the code works as before.
+- **A code with no server** (typed, or an old invite link with no server in it) stays on the Join screen with the code kept, instead of jumping to the Group Sync start page.
+- **Owner's Group Sync screen.** The invite link comes first: Text Invite is the main button, then Copy Invite Link, with a line saying the invite link is the easy way for family. Copy Code and Text It follow, with a note that a code alone only works on a phone that already has the sync server set. All four are the 48px redesigned buttons; the 11px and 12px labels are now 14px and 15px.
+- **Welcome screen.** "Join with a sync code" is now "Open an invite link", "From whoever set up your family's NAS Hub", and opens the same Join screen. Group Sync's start page says family joins with your invite link.
+- **Join errors.** A full group says "This group has reached its device limit." (the old "the free plan allows 3 phones" was wrong: there are no plans and the server allows 999). A wrong code says "No group with that code. Check it and try again." Any other refusal shows the sync server's own words (for example "Too many wrong group codes from here. Try again in an hour."), escaped and cut to 160 characters.
+- **Text It** now sends the invite link as well as the code, and drops the old "Settings → Group Sync → Join Group" line, so a family member who gets the text can join in one tap.
+- The invite and code buttons pass their values with `jsq()`, like the other inline handlers since 5.0.2.
+- Tests: new `test/join-without-server.mjs` (no browser needed) checks the new words, that "free plan" is gone, the welcome row, the button order and sizes, and runs `parseInvite()` and `joinErrorText()` on codes, pasted links, bad servers and server errors. `test/redesign/invite.mjs` and `adding.mjs` follow the new words.
+- Version 5.0.3 in `index.html` and the `sw.js` cache name.
+
+## 5.0.2 — 2026-11-26 — a member's device id can no longer run code on the owner's phone
+
+Found in the plugin review (Claude, 2026-11-26); fix asked for by Dave ("Fix those three").
+
+**Why:** the owner's Members screen built its Let edit and View only buttons as `onclick="setMemberRole('${esc(id)}')"`. The browser turns `&#39;` back into `'` before it runs the handler, so a device that joined with an id like `x');…//` could run code on the owner's phone the moment they tapped the button, with the owner's token and saved NAS passwords in reach.
+
+- New `jsq()` helper: a value going into an inline handler is written as a real JavaScript string (`JSON.stringify`), then escaped for the attribute.
+- Used for the member role buttons and for the other handlers that took a value from outside the app: the TrueNAS app picker, the Jellyfin tile address and log list, the hosts list and the backup id. Jellyfin log names are now escaped where they are shown.
+- Sync server 5.0.1 (same PR) refuses any device id that is not letters, digits, `_` and `-` (64 at most) and drops old ones from the roster.
+- Tests: new `test/inline-handler-xss.mjs` (no browser needed) tries five crafted ids and checks that no inline handler still uses the old pattern; the sync server's new `test/device-id.mjs` checks the refusal and the roster clean-up.
+- Version 5.0.2 in `index.html` and the `sw.js` cache name.
+
 ## 5.0.1 — 2026-11-24 — works with sync servers from before 5.0.0
 
 Found on the 5.0.0 preview (Claude, 2026-11-24): **Save and test** refused the sync server that groups made before 5.0.0 still live on, because only 5.0.0 servers answer `GET /` with their name. A family upgrading to 5.0.0 could not reconnect to its own group.

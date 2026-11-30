@@ -1000,7 +1000,7 @@ function demoStatus(){
 // Standards), the running version is shown next to the product name and is rendered
 // from here — never typed as a literal a second time. When bumping: change this AND
 // the CACHE name in sw.js together, or returning users get a stale cached app.
-const APP_VERSION="5.0.1";
+const APP_VERSION="5.0.3";
 const STORE_KEY="nashub-v2";
 const GROUPS_KEY="nashub-groups-v2";
 const COLLAPSED_KEY="nashub-collapsed-v2";
@@ -1171,6 +1171,11 @@ S.groups=S.groups.map(cleanGroup).filter(Boolean);
 function tryParse(s,def){try{return s?JSON.parse(s):def;}catch{return def;}}
 // Anything a person typed, or that arrived in a link / a sync / a spreadsheet, is text — never markup.
 function esc(v){return String(v==null?"":v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+// A value going into JavaScript inside an inline handler (onclick="f(${jsq(x)})").
+// esc() alone is not enough there: the browser turns &#39; back into ' before the
+// handler runs, so '${esc(x)}' lets a value close the quote and run code (5.0.2).
+// JSON.stringify makes a real JS string literal; esc() then keeps it inside the attribute.
+function jsq(v){return esc(JSON.stringify(String(v==null?"":v)));}
 // Sanitise an app record on the way in (share link, sync, spreadsheet, stored data).
 function cleanApp(a){
   if(!a||typeof a!=="object")return null;
@@ -3064,7 +3069,7 @@ function buildJellyfin(){
         const u=buildUrl(tile);
         if(!u||u===(cfg.url||"").trim().replace(/\/+$/,""))return"";
         return`<button class="host-btn" style="width:100%;margin-bottom:10px;padding:10px"
-          onclick="S.jellyfin.url='${esc(u)}';saveJellyfin();S.jfInfo=null;startJellyfinPoll();render();toast('Using your Jellyfin tile address ✓')">
+          onclick="S.jellyfin.url=${jsq(u)};saveJellyfin();S.jfInfo=null;startJellyfinPoll();render();toast('Using your Jellyfin tile address ✓')">
           Use my Jellyfin tile — <span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:11.5px">${esc(u)}</span></button>`;
       })()}
       <button class="btn-save" style="padding:10px" onclick="saveJellyfin();S.jfInfo=null;startJellyfinPoll();toast('Saved ✓ — connecting…')">Save &amp; Connect</button>
@@ -3195,8 +3200,8 @@ function buildJellyfin(){
         <button onclick="loadJellyfinLogs()" style="background:none;border:none;font-size:11px;color:var(--accent-text);cursor:pointer;font-weight:700;font-family:inherit">${S.jfLogs.length?"Refresh":"Load logs"} ›</button>
       </div>
       ${S.jfLogs.length?`<div style="background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow:hidden">
-        ${S.jfLogs.slice(0,8).map(l=>`<div style="display:flex;align-items:center;justify-content:space-between;padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer" onclick="openJellyfinLog('${(l.Name||"").replace(/'/g,"\\'")}')">
-          <div style="min-width:0;flex:1"><div style="font-size:12px;color:${/ffmpeg|transcode/i.test(l.Name||"")?"#FFC300":"#b0b8e0"};font-family:var(--f-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${l.Name||"?"}</div></div>
+        ${S.jfLogs.slice(0,8).map(l=>`<div style="display:flex;align-items:center;justify-content:space-between;padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer" onclick="openJellyfinLog(${jsq(l.Name||"")})">
+          <div style="min-width:0;flex:1"><div style="font-size:12px;color:${/ffmpeg|transcode/i.test(l.Name||"")?"#FFC300":"#b0b8e0"};font-family:var(--f-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(l.Name||"?")}</div></div>
           <span style="font-size:11px;color:var(--t3);flex-shrink:0;margin-left:8px">${l.Size?Math.round(l.Size/1024)+"KB":""}</span>
         </div>`).join("")}
       </div>
@@ -4097,7 +4102,7 @@ function buildTruenas(){
         const col=st==="RUNNING"?"var(--ok)":st==="STOPPED"?"var(--t3)":st==="DEPLOYING"?"var(--warn)":"var(--bad)";
         return`<div style="display:flex;align-items:center;gap:10px;background:var(--surface);border:0.5px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:6px">
           <input type="checkbox" ${have||!port?"disabled":""} ${S.tnPicked[key]?"checked":""}
-            onchange="S.tnPicked['${esc(key)}']=this.checked;render()" style="width:18px;height:18px;flex:none">
+            onchange="S.tnPicked[${jsq(key)}]=this.checked;render()" style="width:18px;height:18px;flex:none">
           <div style="flex:1;min-width:0">
             <div style="font-weight:700;font-size:14px;color:var(--t1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.name||key)}</div>
             <div style="font-size:11px;color:var(--t3)">${port?"port "+esc(port):"no web port"}${have?" · already added":""}</div>
@@ -4608,7 +4613,7 @@ function buildHosts(){
             <div class="host-name">${esc(g.host)}</div>
             <div class="host-meta" style="color:${meta.tone}">${meta.icon} ${meta.label} · ${g.apps.length} app${g.apps.length===1?"":"s"}</div>
           </div>
-          <button class="host-btn" onclick="startHostEdit('${esc(g.host)}')" aria-label="Change ${esc(g.host)}">Change</button>
+          <button class="host-btn" onclick="startHostEdit(${jsq(g.host)})" aria-label="Change ${esc(g.host)}">Change</button>
         </div>
         <div class="host-apps">${g.apps.map(a=>`<span class="host-chip">${esc(a.emoji||"🔗")} ${esc(a.name)}</span>`).join("")}</div>
         ${g.kind==="public"?`<div class="host-warn">This is a public website, not something on your NAS. Changing your NAS address should not touch it.</div>`:""}
@@ -4989,16 +4994,29 @@ function buildGroupSync(){
     </div>`;
   }
 
-  // Join flow
+  // Join flow. 5.0.3: a code alone only works once this phone knows the group's sync
+  // server, and only the invite link carries that. With no server set, the screen says
+  // to ask for the invite link first; the server box stays one tap away for people who
+  // know the address.
   if(S.syncView==='join'){
+    const srv=hasServer();
+    const phone=S.joinPhone!=null?S.joinPhone:(localStorage.getItem(DEVICE_NAME_KEY)||"");
     return`<div class="page">
       <h1 class="pg-title">📥 Join a Sync Group</h1>
-      <p style="font-size:14px;color:var(--t2);margin-bottom:20px;line-height:1.7">Enter the 7-character code from the person who set up the group.</p>
-      <label class="flbl" for="sync-code-inp">Sync Code</label>
-      <input class="inp" id="sync-code-inp" placeholder="e.g. X7K-M2P" maxlength="9" style="font-size:22px;font-weight:700;text-align:center;letter-spacing:4px;text-transform:uppercase" oninput="this.value=this.value.toUpperCase().replace(/[^A-Z0-9-]/g,'')">
-      <label class="flbl" for="sync-phone-inp" style="margin-top:10px">This phone's name <span class="fhint">— so the owner can tell phones apart</span></label>
-      <input class="inp" id="sync-phone-inp" placeholder="e.g. Sam's iPhone" value="${esc(localStorage.getItem(DEVICE_NAME_KEY)||"")}" autocomplete="off">
-      <button class="btn-save" style="margin-top:12px" onclick="joinSyncGroup(document.getElementById('sync-code-inp').value,document.getElementById('sync-phone-inp').value)">Join Group</button>
+      ${srv?`<p style="font-size:15px;color:var(--t2);margin-bottom:20px;line-height:1.6">Enter the 7 character code from the person who set up the group, or paste their invite link.</p>`
+      :`<div class="mg-card join-ask" style="margin-bottom:20px">
+        <p style="color:var(--ink);font-weight:700">Ask whoever invited you to send the invite link. It sets everything up in one tap.</p>
+        <p>Already have it? Tap it in your messages, or paste it below.</p>
+      </div>`}
+      <label class="flbl" for="sync-code-inp">${srv?"Sync code or invite link":"Invite link or sync code"}</label>
+      <input class="inp" id="sync-code-inp" placeholder="X7K-M2P" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" style="font-size:18px;font-weight:700;text-align:center;letter-spacing:2px" value="${esc(S.joinCode||"")}" oninput="S.joinCode=this.value">
+      <label class="flbl" for="sync-phone-inp" style="margin-top:10px">This phone's name <span class="fhint">(so the owner can tell phones apart)</span></label>
+      <input class="inp" id="sync-phone-inp" placeholder="Sam's iPhone" value="${esc(phone)}" autocomplete="off" oninput="S.joinPhone=this.value">
+      <button class="btn-save" style="margin-top:12px" onclick="joinFromBox(document.getElementById('sync-code-inp').value,document.getElementById('sync-phone-inp').value)">Join Group</button>
+      ${srv?"":`<details class="join-srv" style="margin-top:16px"${S.joinServerOpen?" open":""} ontoggle="S.joinServerOpen=this.open">
+        <summary style="font-size:15px;line-height:1.4;padding:12px 0;color:var(--accent-text);font-weight:700;cursor:pointer">I have the server address</summary>
+        <div style="margin-top:8px">${buildSyncServerCard()}</div>
+      </details>`}
       <button class="btn-can" onclick="S.syncView='home';render()">Cancel</button>
     </div>`;
   }
@@ -5038,7 +5056,7 @@ function buildGroupSync(){
       <h1 class="pg-title">🔄 Group Sync</h1>
       <p style="font-size:14px;color:var(--t2);line-height:1.7;margin-bottom:20px">Keep your family's NAS Hub in sync automatically. Add an app once — everyone gets it within 15 minutes.</p>
       <div style="background:var(--surface);border:0.5px solid var(--line);border-radius:16px;padding:20px;margin-bottom:16px">
-        ${[["🏠","You manage the apps","Create a group — your app list syncs to everyone."],["👨‍👩‍👧","Family joins with a code","They type 7 characters once. Done forever."],["⚡","Updates push automatically","Add Radarr? Everyone gets it within 15 minutes."]].map(([ic,t,s])=>`
+        ${[["🏠","You manage the apps","Create a group. Your app list syncs to everyone."],["👨‍👩‍👧","Family joins with your invite link","They tap it once. Done forever."],["⚡","Updates push automatically","Add Radarr? Everyone gets it within 15 minutes."]].map(([ic,t,s])=>`
         <div style="display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)">
           <span style="font-size:22px;flex-shrink:0">${ic}</span>
           <div><div style="font-weight:700;font-size:14px;color:var(--ink)">${t}</div><div style="font-size:12px;color:var(--t3);margin-top:2px">${s}</div></div>
@@ -5062,20 +5080,21 @@ function buildGroupSync(){
       <h1 class="pg-title">🔄 Group Sync</h1>
       ${hasServer()?"":buildSyncServerCard()}
 
-      <!-- Code display -->
-      <div style="background:linear-gradient(135deg,var(--surface),var(--raised));border:1px solid rgba(41,82,204,.4);border-radius:18px;padding:22px;text-align:center;margin-bottom:18px">
-        <div style="font-size:11px;color:var(--t3b);text-transform:uppercase;letter-spacing:1.5px;font-weight:700;margin-bottom:8px">Your Family's Sync Code</div>
-        <div style="font-size:36px;font-weight:800;color:var(--accent-text);letter-spacing:6px;font-family:var(--f-mono);margin-bottom:8px">${sg.code}</div>
-        <div style="font-size:12px;color:var(--t3b);margin-bottom:14px">Share this once — updates push automatically</div>
-        <div style="display:flex;gap:8px;justify-content:center">
-          <button onclick="copyText('${sg.code}','Code')" style="background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:8px 16px;color:var(--accent-text);font-size:13px;font-weight:700;cursor:pointer;font-family:inherit">📋 Copy Code</button>
-          <button onclick="sendSyncCode('${sg.code}')" style="background:var(--up-bg);border:1px solid var(--up-line);border-radius:10px;padding:8px 16px;color:var(--ok);font-size:13px;font-weight:700;cursor:pointer;font-family:inherit">💬 Text It</button>
+      <!-- Invite (5.0.3: the link first, because only the link carries the sync server) -->
+      <div class="sync-invite" style="background:linear-gradient(135deg,var(--surface),var(--raised));border:1px solid rgba(41,82,204,.4);border-radius:18px;padding:20px;margin-bottom:18px">
+        <div style="font-size:14px;color:var(--t3b);text-transform:uppercase;letter-spacing:1px;font-weight:700;margin-bottom:8px">Invite your family</div>
+        <p style="font-size:15px;color:var(--t2);line-height:1.5;margin:0 0 14px">The invite link is the easy way for family. They tap it once and NAS Hub sets itself up.</p>
+        <button class="mg-btn primary" style="width:100%" onclick="sendViaText(${jsq(encodeURIComponent(inviteLink))})">💬 Text Invite</button>
+        <button class="mg-btn" style="width:100%;margin-top:10px" onclick="copyText(${jsq(inviteLink)},'Invite link')">🔗 Copy Invite Link</button>
+        <div style="border-top:1px solid var(--line);margin-top:18px;padding-top:16px;text-align:center">
+          <div style="font-size:14px;color:var(--t3b);text-transform:uppercase;letter-spacing:1px;font-weight:700;margin-bottom:8px">Or share the sync code</div>
+          <div style="font-size:36px;font-weight:800;color:var(--accent-text);letter-spacing:6px;font-family:var(--f-mono);margin-bottom:8px">${esc(sg.code)}</div>
+          <p style="font-size:15px;color:var(--t3b);line-height:1.5;margin:0 0 14px">A code on its own only works on a phone that already has your sync server set.</p>
+          <div class="mg-btns">
+            <button class="mg-btn" onclick="copyText(${jsq(sg.code)},'Code')">📋 Copy Code</button>
+            <button class="mg-btn" onclick="sendSyncCode(${jsq(sg.code)})">💬 Text It</button>
+          </div>
         </div>
-        <div style="display:flex;gap:8px;justify-content:center;margin-top:8px">
-          <button onclick="copyText('${inviteLink}','Invite link')" style="background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:8px 16px;color:var(--accent-text);font-size:13px;font-weight:700;cursor:pointer;font-family:inherit">🔗 Copy Invite Link</button>
-          <button onclick="sendViaText('${encodeURIComponent(inviteLink)}')" style="background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:8px 16px;color:var(--accent-text);font-size:13px;font-weight:700;cursor:pointer;font-family:inherit">💬 Text Invite</button>
-        </div>
-        <div style="font-size:11px;color:var(--t3);margin-top:10px;line-height:1.5">🔗 The invite link opens NAS Hub and joins this group in one tap — nothing to type.</div>
       </div>
 
       <!-- Stats row -->
@@ -5126,8 +5145,8 @@ function buildGroupSync(){
             <div style="font-size:11px;color:${synced?"var(--ok)":"var(--warn)"};margin-top:2px">${synced?"✓ Synced":"⏳ Pending"} · Last seen ${lastSeen}</div>
           </div>
           ${m.role==="editor"
-            ?`<button class="host-btn" onclick="setMemberRole('${esc(m.deviceId)}','viewer')">View only</button>`
-            :`<button class="host-btn" onclick="setMemberRole('${esc(m.deviceId)}','editor')">Let edit</button>`}
+            ?`<button class="host-btn" onclick="setMemberRole(${jsq(m.deviceId)},'viewer')">View only</button>`
+            :`<button class="host-btn" onclick="setMemberRole(${jsq(m.deviceId)},'editor')">Let edit</button>`}
         </div>`;
       }).join("")}`:""}
 
@@ -5376,25 +5395,49 @@ function applySyncSettings(s){
 async function joinSyncGroup(code,phoneName){
   code=(code||"").toUpperCase().replace(/[^A-Z0-9]/g,"");           // BUG-NH-021: spaces, stray hyphens
   if(code.length===6)code=code.slice(0,3)+"-"+code.slice(3);
-  if(code.length!==7){toast("Enter the 7-character code, like X7K-M2P","#FFC300");return;}
-  if(needServer())return;
+  if(code.length!==7){toast("Enter the 7 character code, like X7K-M2P","#FFC300");return;}
   if(phoneName!=null)setDeviceName(phoneName);                         // BUG-NH-022
+  // 5.0.3: no server yet means the code cannot work. Stay on the Join screen, which
+  // asks for the invite link, instead of sending people to a server address box.
+  if(!hasServer()){S.joinCode=code;S.syncView="join";toast("Ask for the invite link to join","#FFC300");go("sync");return;}
   toast("Joining group…","#4B6EF7");
   try{
     const r=await fetch(`${API_BASE}/sync/${code}`,{
       headers:{"X-Device-Id":getDeviceId(),"X-Device-Name":getDeviceName()}
     });
-    if(r.status===403){toast("This group is full — the free plan allows 3 phones. Ask the owner to remove one.","#FFC300");return;} // BUG-NH-008
-    if(!r.ok){toast("Group not found — check the code","#ff5555");return;}
+    if(!r.ok){toast(esc(joinErrorText(r.status,await r.json().catch(()=>null))),r.status===403?"#FFC300":"#ff5555");return;} // BUG-NH-008
     const data=await r.json();const up=unpackSync(data);
     S.syncGroup={code,role:data.role==="editor"?"editor":"member",memberToken:data.memberToken||null,version:data.version,name:String(data.name||"").replace(/[<>]/g,"").slice(0,60),lastSynced:new Date().toISOString()};
     saveSyncGroup();noteGroupTier(data);
     applySyncSettings(up.settings);
     mergeSyncedApps(up.apps);
-    S.syncView="home";
-    toast(`Joined ${esc(data.name||code)} — ${up.apps.length} apps synced ✓`,"#4aff6a");
+    S.syncView="home";S.joinCode="";S.joinPhone=null;
+    toast(`Joined ${esc(data.name||code)}. ${up.apps.length} apps synced ✓`,"#4aff6a");
     render();
-  }catch(e){toast("Failed to join — check internet connection","#ff5555");}
+  }catch(e){toast("Could not reach the sync server. Check your internet connection.","#ff5555");}
+}
+// What to tell someone whose join was refused. The server is the group owner's own, so its
+// words are shown only when they are plain text, and the caller escapes them. (5.0.3)
+function joinErrorText(status,body){const t=body&&typeof body.error==="string"?body.error.replace(/\s+/g," ").trim().slice(0,160):"";if(status===403)return"This group has reached its device limit.";if(status===404)return"No group with that code. Check it and try again.";return t||"Could not join the group. Try again in a minute.";}
+// A sync code, or a whole invite link pasted into the code box. Gives {code, server}, where
+// server is "" unless the link named one that passes cleanServerUrl, or null if neither. (5.0.3)
+function parseInvite(v){v=String(v||"").trim();let sv="";const m=v.match(/#join=([^&\s]+)(?:&server=(\S+))?/);if(m){try{v=decodeURIComponent(m[1]);sv=m[2]?cleanServerUrl(decodeURIComponent(m[2])):"";}catch(e){return null;}}const c=v.toUpperCase().replace(/[^A-Z0-9]/g,"");return c.length===6?{code:c.slice(0,3)+"-"+c.slice(3),server:sv}:null;}
+// 5.0.0: an invite names the sync server its group lives on. Using a server this device has
+// not used before is asked first, because the link came from outside. Shared by the invite
+// link (#join=) and a link pasted on the Join screen.
+async function joinWithInvite(c,sv,phoneName){
+  if(sv&&sv!==API_BASE){
+    if(S.syncGroup){toast("Leave your current group before joining one on another server","#FFC300");return;}
+    if(!await askSheet(`Join group ${c}?\n\nThis invite uses the sync server at ${new URL(sv).host}. Only continue if someone you trust sent it.`))return;
+    setSyncServer(sv);
+  }
+  joinSyncGroup(c,phoneName);
+}
+function joinFromBox(v,phoneName){
+  const inv=parseInvite(v);
+  if(!inv){toast("Enter the 7 character code, like X7K-M2P, or paste the invite link","#FFC300");return;}
+  S.joinCode=inv.code;
+  joinWithInvite(inv.code,inv.server,phoneName);
 }
 
 // Conflict resolution for two devices that both publish. Takes what the other one
@@ -5619,7 +5662,10 @@ async function deleteSyncGroup(){
 }
 
 function sendSyncCode(code){
-  const msg=`Join my NAS Hub sync group — enter this code in NAS Hub → Settings → Group Sync → Join Group:\n\n${code}\n\nGet NAS Hub free: https://app.nashubapp.com`;
+  // 5.0.3: the text carries the invite link too, because a code alone only works on a phone
+  // that already has the group's sync server set.
+  const link=location.origin+location.pathname+"#join="+code+(hasServer()?"&server="+encodeURIComponent(API_BASE):"");
+  const msg=`Join my NAS Hub sync group. Tap this link on your phone:\n\n${link}\n\nOr enter this code in NAS Hub, under Group Sync, then Join Group: ${code}`;
   window.open("sms:?body="+encodeURIComponent(msg),"_self");
 }
 
@@ -6180,7 +6226,7 @@ function buildOnboard(){
         row("🔍","Pick from the catalog",`${CATALOG.length} apps, one tap each`,"skipOnboard();go('catalog')"),
         row("📡","Find them for me","Reads TrueNAS or Portainer, or scans your network","skipOnboard();go('mg-add')"),
         row("📥","Paste a shared link","Use a setup someone sent you","skipOnboard();go('import')"),
-        row("🔄","Join with a sync code","7 characters like X7K-M2P, from family who already use NAS Hub","skipOnboard();S.syncView='join';go('sync')")])}
+        row("🔗","Open an invite link","From whoever set up your family's NAS Hub","skipOnboard();S.syncView='join';go('sync')")])}
       <a class="fr-link" href="?demo=1">Look around with demo apps first</a>
       <button class="fr-link" onclick="skipOnboard()">Start with an empty shelf</button>
       <p class="fr-tip">Add this page to your phone's home screen for one-tap access.</p>
@@ -6781,7 +6827,7 @@ function buildCloudBackup(){
       ${!secure?`<p style="color:var(--warn-text)">This needs a secure page. Open <strong>app.nashubapp.com</strong> to use online backup.</p>`:`
       ${rec?`<div class="cbk-id">
         <div style="min-width:0"><div class="cbk-id-l">Backup ID · saved ${rec.updated?esc(new Date(rec.updated).toLocaleString()):"—"}</div><div class="cbk-id-v">${esc(rec.id)}</div></div>
-        <button class="mg-btn" onclick="copyText('${esc(rec.id)}','Backup ID')">Copy</button>
+        <button class="mg-btn" onclick="copyText(${jsq(rec.id)},'Backup ID')">Copy</button>
       </div>`:""}
       <div><label class="flbl" for="cbk-pass">Passphrase</label>
       <input class="inp" id="cbk-pass" type="password" autocomplete="new-password" placeholder="At least 10 characters" value="${esc(c.pass||"")}" oninput="S.cbk.pass=this.value"></div>
@@ -7261,15 +7307,7 @@ document.addEventListener("click",e=>{
 // already open and the link only changes the hash, which does not reload the page.
 // Invite deep link: #join=XXX-XXX auto-joins that sync group. Carries only the
 // 7-char code (not the whole config), so the link stays short and tappable.
-(()=>{const m=location.hash.slice(1).match(/^join=([^&]+)(?:&server=(.+))?$/);if(!m)return;let c,sv="";try{c=decodeURIComponent(m[1]);sv=m[2]?cleanServerUrl(decodeURIComponent(m[2])):"";}catch(e){history.replaceState(null,"",location.pathname+location.search);return;}c=c.toUpperCase().replace(/[^A-Z0-9]/g,"");if(c.length===6)c=c.slice(0,3)+"-"+c.slice(3);history.replaceState(null,"",location.pathname+location.search);if(!/^[A-Z0-9]{3}-[A-Z0-9]{3}$/.test(c))return;S.onboarded=true;S.view="sync";setTimeout(async()=>{try{
-  // 5.0.0: an invite names the sync server its group lives on. Using a server this device has
-  // not used before is asked first, because the link came from outside.
-  if(sv&&sv!==API_BASE){
-    if(S.syncGroup){toast("Leave your current group before joining one on another server","#FFC300");return;}
-    if(!await askSheet(`Join group ${c}?\n\nThis invite uses the sync server at ${new URL(sv).host}. Only continue if someone you trust sent it.`))return;
-    setSyncServer(sv);
-  }
-  joinSyncGroup(c);}catch(e){}},0);})();
+(()=>{const m=location.hash.slice(1).match(/^join=([^&]+)(?:&server=(.+))?$/);if(!m)return;let c,sv="";try{c=decodeURIComponent(m[1]);sv=m[2]?cleanServerUrl(decodeURIComponent(m[2])):"";}catch(e){history.replaceState(null,"",location.pathname+location.search);return;}c=c.toUpperCase().replace(/[^A-Z0-9]/g,"");if(c.length===6)c=c.slice(0,3)+"-"+c.slice(3);history.replaceState(null,"",location.pathname+location.search);if(!/^[A-Z0-9]{3}-[A-Z0-9]{3}$/.test(c))return;S.onboarded=true;S.view="sync";setTimeout(async()=>{try{await joinWithInvite(c,sv);}catch(e){}},0);})();
 function openShortShareFromHash(){const m=location.hash.slice(1).match(/^s=([A-HJ-NP-Za-hj-np-z2-9]{6})$/);if(!m)return false;history.replaceState(null,"",location.pathname+location.search);S.onboarded=true;S.view="import";S.importTxt=m[1].toUpperCase();setTimeout(()=>loadShortShare(m[1]),0);return true;}
 openShortShareFromHash();
 addEventListener("hashchange",()=>{if(openShortShareFromHash())render();});

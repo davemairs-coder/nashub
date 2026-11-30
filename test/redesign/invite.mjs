@@ -32,7 +32,7 @@ const mk = async () => {
 // 3. a link with no server and none saved: says so, sends nothing
 { const { p, joins } = await mk();
   await p.goto(base + '#join=X7K-M2P'); await p.waitForTimeout(600);
-  ok('an old style link with no server set says to set one', await p.evaluate(() => !S.syncGroup && /Set your sync server first/.test(document.body.textContent) && !!document.querySelector('#sync-server-inp')) && joins() === 0);
+  ok('an old style link with no server set asks for the invite link, keeps the code, offers the server box', await p.evaluate(() => !S.syncGroup && S.syncView === 'join' && /Ask whoever invited you to send the invite link/.test(document.body.textContent) && document.querySelector('#sync-code-inp').value === 'X7K-M2P' && !!document.querySelector('details.join-srv #sync-server-inp')) && joins() === 0);
   await p.close(); }
 // 4. a server value that is not a web address is ignored
 { const { p, joins } = await mk();

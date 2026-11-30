@@ -4,7 +4,12 @@ var __name = (target, value) => __defProp(target, "name", { value, configurable:
 // worker.js
 // 5.0.0 (open source): no licences and no tiers. Every group gets the same generous cap.
 var MAX_MEMBERS = 999;
-var SERVER_VERSION = "5.0.0";
+var SERVER_VERSION = "5.0.1";
+// 5.0.1: a device id is letters, digits, _ and - only (64 at most). The app makes
+// "dev-" plus 16 base-36 characters. Anything else was stored as sent and later
+// printed on the admin's Members screen, where a crafted id could run code.
+var DEVICE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+function validDeviceId(v) { return typeof v === "string" && DEVICE_ID_RE.test(v); }
 // Sync history: how many previous catalog versions to keep per group (Dave, 2026-09-14).
 // Snapshots are small JSON blobs and KV is cheap, so 10 is generous for the real use
 // case — "someone wrecked the family catalog, put it back".
@@ -114,7 +119,8 @@ async function handleGet(request, env, code) {
   if (parseInt(await env.SYNC_KV.get(guessKey) || "0", 10) >= GUESS_MAX) return err("Too many wrong group codes from here. Try again in an hour.", 429);
   const group = JSON.parse(raw);
   const deviceId = request.headers.get("X-Device-Id");
-  const deviceName = request.headers.get("X-Device-Name") || "Unknown device";
+  const deviceName = String(request.headers.get("X-Device-Name") || "Unknown device").slice(0, 60);
+  if (deviceId && !validDeviceId(deviceId)) return err("Invalid X-Device-Id", 400);
   if (deviceId) {
     // The roster lives on the group record, not in a KV list(). list() is eventually
     // consistent by well over a minute — measured 2026-09-14: a device that had just
@@ -189,7 +195,7 @@ async function authorizePublisher(request, env, code) {
   // Not the admin — try it as a member token. The device id names which member
   // record to check, so a token alone is not enough.
   const deviceId = request.headers.get("X-Device-Id");
-  if (deviceId) {
+  if (deviceId && validDeviceId(deviceId)) {
     const mRaw = await env.SYNC_KV.get(`member:${code}:${deviceId}`);
     if (mRaw) {
       const m = JSON.parse(mRaw);
@@ -369,7 +375,7 @@ async function handleMemberRole(request, env, code) {
   }
   const deviceId = String(body.deviceId || "");
   const role = body.role === "editor" ? "editor" : "viewer";
-  if (!deviceId) return err('Which member? Send {"deviceId": "...", "role": "editor|viewer"}');
+  if (!validDeviceId(deviceId)) return err('Which member? Send {"deviceId": "...", "role": "editor|viewer"}');
   const key = `member:${code}:${deviceId}`;
   const mRaw = await env.SYNC_KV.get(key);
   if (!mRaw) return err("That device is not a member of this group", 404);
@@ -399,6 +405,9 @@ async function handleMembers(request, env, code) {
   const members = [];
   const alive = [];
   for (const deviceId of ids) {
+    // An id stored before 5.0.1 that is not a real device id is dropped here,
+    // which also takes it off the roster below.
+    if (!validDeviceId(deviceId)) continue;
     const m = await env.SYNC_KV.get(`member:${code}:${deviceId}`);
     // A member record can expire (400 days) while the id lingers in the roster.
     // Drop it rather than showing a device that no longer exists.
@@ -1080,7 +1089,8 @@ __name(setAlertIndex, "setAlertIndex");
 // the catalog is trusted enough to be told when it breaks. Returns the deviceId.
 async function requireMemberOrAdmin(request, env, code) {
   const auth = request.headers.get("Authorization") || "";
-  const deviceId = request.headers.get("X-Device-Id") || "";
+  const rawId = request.headers.get("X-Device-Id") || "";
+  const deviceId = validDeviceId(rawId) ? rawId : "";
   if (!auth.startsWith("Bearer ")) return { error: err("Unauthorized", 401) };
   const raw = await env.SYNC_KV.get(`group:${code}`);
   if (!raw) return { error: err("Group not found", 404) };
@@ -1286,7 +1296,7 @@ async function handleRecover(request, env, code) {
   {
     const deviceId = String(body.deviceId || "");
     const memberToken = String(body.memberToken || "");
-    if (!deviceId || !memberToken) return err('Send {"deviceId","memberToken"}');
+    if (!validDeviceId(deviceId) || !memberToken) return err('Send {"deviceId","memberToken"}');
     const mRaw = await env.SYNC_KV.get(`member:${code}:${deviceId}`);
     if (!mRaw) return err("This device is not a member of that group.", 403);
     const m = JSON.parse(mRaw);

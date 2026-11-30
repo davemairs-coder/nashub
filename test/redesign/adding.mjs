@@ -55,7 +55,7 @@ const view = p => p.evaluate(() => S.view);
 }
 
 // ── 2. The other ways in ──
-for (const [row, want, extra] of [['Find them for me', 'mg-add'], ['Paste a shared link', 'import'], ['Join with a sync code', 'sync', p => p.evaluate(() => S.syncView === 'join')]]) {
+for (const [row, want, extra] of [['Find them for me', 'mg-add'], ['Paste a shared link', 'import'], ['Open an invite link', 'sync', p => p.evaluate(() => S.syncView === 'join')]]) {
   const { ctx, p } = await fresh();
   await p.click(`.fr .mg-row:has-text("${row}")`); await p.waitForTimeout(150);
   ok(`"${row}" opens the right screen`, await view(p) === want && (!extra || await extra(p)) && await p.evaluate(() => localStorage.getItem(ONBOARD_KEY) === '1'));
