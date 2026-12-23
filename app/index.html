@@ -560,8 +560,8 @@ body.light .btn-cat span{color:var(--t2)!important}
 #app .down-badge{position:absolute;top:-6px;right:-6px;padding:2px 7px;background:var(--down);color:#fff;border-radius:10px;font:700 16px/1.4 var(--f-text)}
 :root:not(.light) #app .down-badge{color:#1A0B09}
 #app .qtile.dim .plate{background:transparent;border:2px dashed var(--line);color:var(--faint)}
-#app .qname{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;max-width:100%;font:500 14px/1.25 var(--f-text);color:var(--ink);text-align:center;overflow:hidden}
-@media (max-width:360px){#app .shelf-grid{gap:18px 10px}#app .qname{font-size:14px}}
+#app .qname{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;width:calc(100% + 14px);max-width:calc(100% + 14px);margin:0 -7px;font:500 14px/1.25 var(--f-text);color:var(--ink);text-align:center;overflow:hidden;-webkit-hyphens:auto;hyphens:auto}
+@media (max-width:360px){#app .shelf-grid{gap:18px 10px}#app .qname{width:calc(100% + 10px);max-width:calc(100% + 10px);margin:0 -5px;letter-spacing:-.3px}}
 #app .qnote{display:block;max-width:100%;margin-top:-4px;font:500 14px/1.3 var(--f-text);color:var(--muted);text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #app .qnote.add{color:var(--accent-text)}
 #app .home .hint{margin-top:4px;font-size:16px;line-height:1.5;color:var(--muted)}
@@ -1036,7 +1036,7 @@ function demoStatus(){
 // Standards), the running version is shown next to the product name and is rendered
 // from here — never typed as a literal a second time. When bumping: change this AND
 // the CACHE name in sw.js together, or returning users get a stale cached app.
-const APP_VERSION="5.0.6";
+const APP_VERSION="5.0.7";
 const KID_KEY="nashub-kid-v1";
 const PACKS_KEY="nashub-custom-packs-v1";
 const STORE_KEY="nashub-v2";

@@ -1,5 +1,5 @@
 // NAS Hub Service Worker
-const CACHE_VERSION = "5.0.6";
+const CACHE_VERSION = "5.0.7";
 const scope = self.registration.scope;
 const scoped = path => new URL(path, scope).href;
 const prefix = "nashub-" + encodeURIComponent(scope) + "-v";

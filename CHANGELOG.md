@@ -2,6 +2,10 @@
 
 Newest first. Started at 4.16.0.
 
+## 5.0.7 (December 22, 2026)
+
+App names on Home no longer split in the middle of a word on phones (for example "Vaultwarde / n") after 5.0.6 made them bigger. A name may now use part of the space between tiles, and long words can break with a hyphen.
+
 ## 5.0.6 (December 22, 2026)
 
 Bigger text and buttons on the older screens. Search, the app sheet, the log viewer, Jellyfin, Group Sync, TrueNAS, Speed Log, Share, the scanner and the import preview used text as small as 10 to 13 px. Labels, badges and small notes are now at least 14 px, and explanation paragraphs at least 16 px (the DDS floors). Logs and the TrueNAS commands to copy stay at 14 px so long lines still fit.
