@@ -4,12 +4,13 @@ var __name = (target, value) => __defProp(target, "name", { value, configurable:
 // worker.js
 // 5.0.0 (open source): no licences and no tiers. Every group gets the same generous cap.
 var MAX_MEMBERS = 999;
-var SERVER_VERSION = "5.0.1";
+var SERVER_VERSION = "5.0.2";
+// 5.0.2: keep private fields out of shares, published catalogs and history.
 // 5.0.1: a device id is letters, digits, _ and - only (64 at most). The app makes
 // "dev-" plus 16 base-36 characters. Anything else was stored as sent and later
 // printed on the admin's Members screen, where a crafted id could run code.
 var DEVICE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
-function validDeviceId(v) { return typeof v === "string" && DEVICE_ID_RE.test(v); }
+function validDeviceId(v) { return typeof v === "string" && DEVICE_ID_RE.test(v) && !Object.hasOwn(Object.prototype, v); }
 // Sync history: how many previous catalog versions to keep per group (Dave, 2026-09-14).
 // Snapshots are small JSON blobs and KV is cheap, so 10 is generous for the real use
 // case — "someone wrecked the family catalog, put it back".
@@ -76,6 +77,9 @@ async function handleCreate(request, env) {
   } catch {
     return err("Invalid JSON");
   }
+  const apps = plainRecord(body) && cleanSharedApps(body.apps === undefined ? [] : body.apps, true);
+  if (!apps) return err("Invalid group setup");
+  if (body.name != null && (typeof body.name !== "string" || body.name.length > 80)) return err("Invalid group name");
   const limits = tierLimits();
   let code;
   for (let i = 0; i < 10; i++) {
@@ -89,7 +93,7 @@ async function handleCreate(request, env) {
   const group = {
     code,
     name: body.name || "My NAS Hub",
-    apps: body.apps || [],
+    apps,
     version: 1,
     adminTokenHash,
     created: now,
@@ -118,6 +122,8 @@ async function handleGet(request, env, code) {
   }
   if (parseInt(await env.SYNC_KV.get(guessKey) || "0", 10) >= GUESS_MAX) return err("Too many wrong group codes from here. Try again in an hour.", 429);
   const group = JSON.parse(raw);
+  const apps = cleanSharedApps(group.apps, true);
+  if (!apps && group.apps !== undefined) return err("Invalid saved setup", 422);
   const deviceId = request.headers.get("X-Device-Id");
   const deviceName = String(request.headers.get("X-Device-Name") || "Unknown device").slice(0, 60);
   if (deviceId && !validDeviceId(deviceId)) return err("Invalid X-Device-Id", 400);
@@ -165,12 +171,16 @@ async function handleGet(request, env, code) {
     if (changed || !(seenAge < 60 * 60 * 1000)) {
       await env.SYNC_KV.put(`member:${code}:${deviceId}`, JSON.stringify(member), { expirationTtl: 60 * 60 * 24 * 400 });
     }
-    if (!alreadyMember) {
-      group.roster.push(deviceId);
+    const auth = request.headers.get("Authorization");
+    const heartbeat = auth?.startsWith("Bearer ") && await hashStr(auth.slice(7)) === group.adminTokenHash &&
+      (!group.lastAdminAt || Date.now() - Date.parse(group.lastAdminAt) >= 3600000);
+    if (heartbeat) group.lastAdminAt = new Date().toISOString();
+    if (!alreadyMember) group.roster.push(deviceId);
+    if (!alreadyMember || heartbeat) {
       await env.SYNC_KV.put(`group:${code}`, JSON.stringify(group), { expirationTtl: 60 * 60 * 24 * 400 });
     }
     return json({
-      apps: group.apps,
+      apps,
       version: group.version,
       name: group.name,
       updated: group.updated,
@@ -179,7 +189,7 @@ async function handleGet(request, env, code) {
       ...(issuedToken ? { memberToken: issuedToken } : {})
     });
   }
-  return json({ apps: group.apps, version: group.version, name: group.name, updated: group.updated, tier: (await groupLimits(env, group)).tier });
+  return json({ apps, version: group.version, name: group.name, updated: group.updated, tier: (await groupLimits(env, group)).tier });
 }
 __name(handleGet, "handleGet");
 // Publish is allowed for the group admin, or for a member the admin has promoted
@@ -211,7 +221,7 @@ async function authorizePublisher(request, env, code) {
 }
 __name(authorizePublisher, "authorizePublisher");
 async function handlePublish(request, env, code) {
-  const { group, by, error } = await authorizePublisher(request, env, code);
+  const { group, by, deviceId, error } = await authorizePublisher(request, env, code);
   if (error) return error;
   let body;
   try {
@@ -219,6 +229,8 @@ async function handlePublish(request, env, code) {
   } catch {
     return err("Invalid JSON");
   }
+  const apps = plainRecord(body) && cleanSharedApps(body.apps, true);
+  if (!apps) return err("Invalid group setup");
   // Optimistic concurrency. More than one admin device is a supported setup — the
   // same person with a phone and a laptop — but until now a publish overwrote
   // whatever was on the server without looking, so the second device to save
@@ -228,7 +240,12 @@ async function handlePublish(request, env, code) {
   // winning, and resolves it by merging. Clients too old to send baseVersion keep
   // the old behaviour rather than breaking.
   if (body.baseVersion != null) {
-    const base = Number(body.baseVersion), cur = Number(group.version || 0);
+    const base = body.baseVersion, cur = Number(group.version || 0);
+    if (!Number.isSafeInteger(base) || base < 0) return err("Invalid base version");
+    // A repeated delivery of the same publish must not create another revision.
+    if (base === cur - 1 && JSON.stringify(apps) === JSON.stringify(group.apps)) {
+      return json({ version: cur, updated: group.updated, by });
+    }
     if (Number.isFinite(base) && base !== cur) {
       return json({
         error: "This group was changed on another device",
@@ -242,9 +259,20 @@ async function handlePublish(request, env, code) {
   // the assignment would just store a copy of the incoming catalog and history
   // would be useless.
   await snapshotVersion(env, code, group);
-  group.apps = body.apps;
+  group.apps = apps;
   group.version = (group.version || 0) + 1;
-  group.updated = (/* @__PURE__ */ new Date()).toISOString();
+  const publishedAt = new Date().toISOString();
+  if (deviceId) {
+    // Preserve the last possible owner publish on groups predating role tracking.
+    if (!group.memberPublished && (!group.lastAdminAt || Date.parse(group.updated) > Date.parse(group.lastAdminAt))) {
+      group.lastAdminAt = group.updated ?? null;
+    }
+    group.memberPublished = true;
+  } else {
+    group.lastAdminAt = publishedAt;
+    delete group.memberPublished;
+  }
+  group.updated = publishedAt;
   group.lastPublishedBy = by;
   await env.SYNC_KV.put(`group:${code}`, JSON.stringify(group), { expirationTtl: 60 * 60 * 24 * 400 });
   return json({ version: group.version, updated: group.updated, by });
@@ -269,9 +297,13 @@ __name(verKey, "verKey");
 async function snapshotVersion(env, code, group) {
   const v = group.version || 0;
   if (!v || !Array.isArray(group.apps)) return;
+  const apps = cleanSharedApps(group.apps, true);
+  // A stored catalog from an older version that fails today's checks is not kept as
+  // history, but it must not block the publish or restore that replaces it.
+  if (!apps) return;
   await env.SYNC_KV.put(verKey(code, v), JSON.stringify({
     version: v,
-    apps: group.apps,
+    apps,
     name: group.name,
     updated: group.updated
   }), { expirationTtl: VER_TTL });
@@ -340,19 +372,24 @@ async function handleRestore(request, env, code) {
   } catch {
     return err("Invalid JSON");
   }
-  const target = parseInt(body.version, 10);
-  if (!target) return err('Which version? Send {"version": n}');
+  if (!plainRecord(body)) return err("Expected a JSON object");
+  const target = body.version;
+  if (!Number.isSafeInteger(target) || target < 1) return err('Which version? Send {"version": n}');
   const raw = await env.SYNC_KV.get(verKey(code, target));
   if (!raw) return err(`Version ${target} is no longer kept (the last ${HISTORY_KEEP} are)`, 404);
   const snap = JSON.parse(raw);
+  const apps = cleanSharedApps(snap?.apps, true);
+  if (!apps) return err("Invalid saved setup");
   // A restore moves FORWARD to a new version rather than rewinding the counter:
   // members poll on version, so a rewind would look like "nothing changed" and the
   // restore would never reach anyone's phone. It also means the state being undone
   // is itself snapshotted first, so a mistaken restore can be undone.
   await snapshotVersion(env, code, group);
-  group.apps = snap.apps;
+  group.apps = apps;
   group.version = (group.version || 0) + 1;
   group.updated = (/* @__PURE__ */ new Date()).toISOString();
+  group.lastAdminAt = group.updated;
+  delete group.memberPublished;
   group.restoredFrom = target;
   await env.SYNC_KV.put(`group:${code}`, JSON.stringify(group), { expirationTtl: VER_TTL });
   return json({
@@ -373,8 +410,10 @@ async function handleMemberRole(request, env, code) {
   } catch {
     return err("Invalid JSON");
   }
+  if (!plainRecord(body)) return err("Expected a JSON object");
   const deviceId = String(body.deviceId || "");
-  const role = body.role === "editor" ? "editor" : "viewer";
+  if (!["editor","viewer"].includes(body.role)) return err("Invalid member role");
+  const role = body.role;
   if (!validDeviceId(deviceId)) return err('Which member? Send {"deviceId": "...", "role": "editor|viewer"}');
   const key = `member:${code}:${deviceId}`;
   const mRaw = await env.SYNC_KV.get(key);
@@ -467,12 +506,10 @@ async function handleTransferStart(request, env, code) {
   const { group, error } = await requireAdmin(request, env, code);
   if (error) return error;
   const claimCode = generateClaimCode();
-  // Stored by hash: a leaked KV listing must not hand somebody the group.
-  await env.SYNC_KV.put(
-    `xfer:${code}:${await hashStr(claimCode)}`,
-    JSON.stringify({ created: new Date().toISOString() }),
-    { expirationTtl: XFER_TTL }
-  );
+  // Only one active transfer. Rotation of the owner token invalidates it too.
+  await env.SYNC_KV.put(`xfer:${code}`, JSON.stringify({
+    hash: await hashStr(claimCode), owner: group.adminTokenHash, expires: Date.now() + XFER_TTL * 1000
+  }), { expirationTtl: XFER_TTL });
   return json({ claimCode, expiresInSeconds: XFER_TTL, group: group.name });
 }
 __name(handleTransferStart, "handleTransferStart");
@@ -484,25 +521,24 @@ async function handleTransferClaim(request, env, code) {
   } catch {
     return err("Invalid JSON");
   }
+  if (!plainRecord(body)) return err("Expected a JSON object");
   const claimCode = String(body.claimCode || "").trim().toUpperCase();
   if (!claimCode) return err('Which code? Send {"claimCode": "XXXX-XXXX"}');
 
-  const key = `xfer:${code}:${await hashStr(claimCode)}`;
-  const pending = await env.SYNC_KV.get(key);
-  // Same message whether the code is wrong or expired: telling them which one
-  // they got right is a hint worth not giving.
-  if (!pending) return err("That transfer code is not valid, or it has expired. Ask the current owner for a new one.", 403);
-
+  const key = `xfer:${code}`;
+  const pending = JSON.parse(await env.SYNC_KV.get(key) || "null");
   const raw = await env.SYNC_KV.get(`group:${code}`);
   if (!raw) return err("Group not found", 404);
   const group = JSON.parse(raw);
+  if (!pending || pending.owner !== group.adminTokenHash || !(pending.expires > Date.now()) ||
+      pending.hash !== await hashStr(claimCode)) return err("Ask the owner for a new transfer code.", 403);
 
   const adminToken = generateToken();
   group.adminTokenHash = await hashStr(adminToken);
-  group.ownerChanged = new Date().toISOString();
+  group.lastAdminAt = group.ownerChanged = new Date().toISOString();
 
   await env.SYNC_KV.put(`group:${code}`, JSON.stringify(group), { expirationTtl: 60 * 60 * 24 * 400 });
-  await env.SYNC_KV.delete(key); // single use
+  // The new owner hash already invalidates the code. Let the short TTL expire it.
 
   const tlim = await groupLimits(env, group);
   return json({
@@ -519,9 +555,10 @@ __name(handleTransferClaim, "handleTransferClaim");
 async function handleTransferCancel(request, env, code) {
   const { error } = await requireAdmin(request, env, code);
   if (error) return error;
-  const list = await env.SYNC_KV.list({ prefix: `xfer:${code}:` });
-  for (const k of list.keys) await env.SYNC_KV.delete(k.name);
-  return json({ cancelled: list.keys.length });
+  const key = `xfer:${code}`;
+  const active = await env.SYNC_KV.get(key);
+  await env.SYNC_KV.delete(key);
+  return json({ cancelled: active ? 1 : 0 });
 }
 __name(handleTransferCancel, "handleTransferCancel");
 
@@ -564,9 +601,12 @@ async function handleNasPush(request, env, code) {
   if (await hashStr(auth.slice(7)) !== group.agentTokenHash) return err("Invalid agent token", 403);
 
   const body = await request.text();
-  if (body.length > NAS_MAX_BYTES) return err("Report too large", 413);
+  if (new TextEncoder().encode(body).length > NAS_MAX_BYTES) return err("Report too large", 413);
   let data;
   try { data = JSON.parse(body); } catch { return err("Invalid JSON"); }
+
+  if (!plainRecord(data) || ["apps", "pools"].some(k => k in data &&
+      (!Array.isArray(data[k]) || !data[k].every(plainRecord)))) return err("Invalid NAS report");
 
   // Keep only what the app renders. The agent may be a one-line cron piping raw
   // midclt output, so it is not to be trusted to send a tidy shape.
@@ -583,7 +623,7 @@ async function handleNasPush(request, env, code) {
   // filling up, and a string "12345" or a NaN would silently disable that. ZFS
   // reports these as strings in some versions, hence Number() rather than a
   // typeof check.
-  const num = (v) => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? n : undefined; };
+  const num = (v) => { if (v == null || v === "" || typeof v === "boolean") return undefined; const n = Number(v); return Number.isFinite(n) && n >= 0 ? n : undefined; };
   const pools = Array.isArray(data.pools) ? data.pools.slice(0, 20).map((p) => ({
     name: String(p.name || "").slice(0, 60),
     status: String(p.status || "").slice(0, 20),
@@ -605,14 +645,16 @@ async function handleNasPush(request, env, code) {
 __name(handleNasPush, "handleNasPush");
 
 async function handleNasGet(request, env, code) {
+  if (!await env.SYNC_KV.get(`group:${code}`)) return err("Group not found", 404);
   const raw = await env.SYNC_KV.get(`nas:${code}`);
   // Absent means either nothing has ever pushed or the last report aged out.
   // Both are "we do not know right now", which the app must say rather than
   // showing yesterday's states as though they were current.
   if (!raw) return json({ present: false, ttl: NAS_TTL });
   const report = JSON.parse(raw);
-  const ageSeconds = Math.max(0, Math.round((Date.now() - new Date(report.ts).getTime()) / 1000));
-  return json({ present: true, ageSeconds, stale: ageSeconds > NAS_TTL, ...report });
+  const ageSeconds = Math.floor((Date.now() - Date.parse(report.ts)) / 1000);
+  if (!Number.isFinite(ageSeconds) || ageSeconds < 0) return json({ present: false, ttl: NAS_TTL });
+  return json({ ...report, present: true, ageSeconds, stale: ageSeconds >= NAS_TTL });
 }
 __name(handleNasGet, "handleNasGet");
 
@@ -642,10 +684,15 @@ function daysSince(iso) {
   const t = Date.parse(iso || "");
   return isFinite(t) ? Math.floor((Date.now() - t) / 864e5) : Infinity;
 }
-// The most recent sign the owner is alive: an admin action, or failing that the
-// last publish. Old groups have no lastAdminAt, so `updated` carries them.
+// A member publish changes the catalog date without proving owner activity.
 function ownerIdleDays(group) {
-  return Math.min(daysSince(group.lastAdminAt), daysSince(group.updated));
+  const dates = group.memberPublished ? [] : [group.updated];
+  for (const field of ["lastAdminAt","created","ownerChanged","recoveredAt"]) {
+    if (field in group) dates.push(group[field]);
+  }
+  if (!dates.length || dates.some(d => typeof d !== "string" || !Number.isFinite(Date.parse(d)) ||
+      new Date(d).toISOString() !== d || daysSince(d) < 0)) return null;
+  return Math.min(...dates.map(daysSince));
 }
 
 // ── Web Push, from first principles ─────────────────────────────────────────
@@ -908,7 +955,8 @@ function decideAlerts(prev, report, now, cfg) {
   const prevApps = (prev && prev.apps) || {};
 
   const reportTs = report && report.ts ? Date.parse(report.ts) : null;
-  const age = reportTs ? now - reportTs : Infinity;
+  const age = now - (reportTs || state.lastReportTs || now);
+  if (reportTs > now) return { alerts, state: prev || state };
 
   // ── Rule 5: silence outranks everything ───────────────────────────────────
   if (!report || !reportTs || age > ALERT_SILENCE_MS) {
@@ -918,7 +966,7 @@ function decideAlerts(prev, report, now, cfg) {
     state.lastReportTs = reportTs || state.lastReportTs;
     state.firstTickDone = true;
     const everReported = !!(prev && prev.lastReportTs);
-    if (!first && everReported && !state.silentAlertedAt) {
+    if (!first && everReported && age >= ALERT_SILENCE_MS && !state.silentAlertedAt) {
       state.silentAlertedAt = now;
       alerts.push({
         kind: "silent", tag: "nas-silent", critical: true,
@@ -928,6 +976,8 @@ function decideAlerts(prev, report, now, cfg) {
     }
     return { alerts, state };
   }
+  if (prev && reportTs <= prev.lastReportTs) return { alerts, state: prev };
+  if (!Array.isArray(report.apps)) state.apps = prevApps;
   // A report arrived, so any silence is over and can alert again next time.
   state.silentAlertedAt = null;
   state.lastReportTs = reportTs;
@@ -942,6 +992,7 @@ function decideAlerts(prev, report, now, cfg) {
     if (!id) continue;
     if (watch && !watch.has(id)) continue;
     const was = prevApps[id] || {};
+    if (!a.state) { if (prevApps[id]) state.apps[id] = was; continue; }
     const bad = isBadState(a.state);
     if (!bad) {
       // Recovered, or never down. Deliberately silent: an "all clear" for every
@@ -1017,7 +1068,8 @@ function decideAlerts(prev, report, now, cfg) {
     const name = String(p.name || "");
     if (!name) continue;
     const status = String(p.status || "").toUpperCase();
-    const unhealthy = status && status !== "ONLINE";
+    if (!status) continue;
+    const unhealthy = status !== "ONLINE";
     const was = state.pools[name] || {};
     if (!unhealthy) { delete state.pools[name]; continue; }
     const same = was.status === status;
@@ -1144,13 +1196,17 @@ async function handleAlertsSubscribe(request, env, code) {
   if (!deviceId) return err("Missing X-Device-Id", 400);
   if (!env.VAPID_PUBLIC_KEY) return err("Push is not configured on this server", 503);
 
-  const body = await request.json().catch(() => ({}));
+  const body = await request.json().catch(() => null);
+  if (!plainRecord(body)) return err("Expected a JSON object");
   const sub = body.subscription || {};
   const keys = sub.keys || {};
   if (!sub.endpoint || !keys.p256dh || !keys.auth) return err("Incomplete push subscription", 400);
   if (!/^https:\/\//.test(sub.endpoint)) return err("Push endpoint must be https", 400);
 
   const rec = await loadAlerts(env, code);
+  for (const [other, entry] of Object.entries(rec.subs)) {
+    if (other !== deviceId && entry.endpoint === sub.endpoint) delete rec.subs[other];
+  }
   if (!rec.subs[deviceId] && Object.keys(rec.subs).length >= ALERT_MAX_SUBS) {
     return err(`That is already ${ALERT_MAX_SUBS} devices getting alerts for this group`, 403);
   }
@@ -1194,7 +1250,8 @@ __name(handleAlertsUnsubscribe, "handleAlertsUnsubscribe");
 async function handleAlertsPrefs(request, env, code) {
   const { error } = await requireMemberOrAdmin(request, env, code);
   if (error) return error;
-  const body = await request.json().catch(() => ({}));
+  const body = await request.json().catch(() => null);
+  if (!plainRecord(body)) return err("Expected a JSON object");
   const rec = await loadAlerts(env, code);
   rec.prefs = sanitizePrefs(body.prefs || body);
   await saveAlerts(env, code, rec);
@@ -1225,6 +1282,7 @@ async function handleAlertsTest(request, env, code) {
 __name(handleAlertsTest, "handleAlertsTest");
 
 async function tickGroup(env, code, now) {
+  if (!await env.SYNC_KV.get(`group:${code}`)) return { sent: 0, alerts: 0 };
   const rec = await loadAlerts(env, code);
   const subs = Object.entries(rec.subs || {});
   if (!subs.length) return { sent: 0, alerts: 0 };
@@ -1232,11 +1290,10 @@ async function tickGroup(env, code, now) {
   const rawReport = await env.SYNC_KV.get(`nas:${code}`);
   const report = rawReport ? JSON.parse(rawReport) : null;
   // KV budget (2026-11-03): this tick runs every 5 minutes, and saving the record every
-  // time was ~288 writes a day per group, about a third of the free tier's 1,000. The
+  // time was ~288 writes a day per group. The
   // record is now saved only when something real changed (alert state, subscriptions,
-  // an alert sent) or once an hour to refresh lastReportTs. lastReportTs only feeds
-  // "has this NAS ever reported", so an hour-old copy decides exactly the same.
-  const volatile = (st) => JSON.stringify({ ...(st || {}), lastReportTs: undefined });
+  // an alert sent) or periodically to bound the age of the last confirmed report.
+  const volatile = (st) => JSON.stringify({ ...(st || {}), lastReportTs: !!st?.lastReportTs, lastTick: undefined });
   const beforeKey = volatile(rec.state) + JSON.stringify(Object.keys(rec.subs || {}).sort());
   const { alerts, state } = decideAlerts(rec.state, report, now, rec.prefs || {});
   rec.state = state;
@@ -1252,7 +1309,7 @@ async function tickGroup(env, code, now) {
   }
   for (const d of dead) delete rec.subs[d];
   const afterKey = volatile(rec.state) + JSON.stringify(Object.keys(rec.subs || {}).sort());
-  const stale = !rec.savedAt || now - Date.parse(rec.savedAt) >= 60 * 60 * 1000;
+  const stale = !rec.savedAt || now - Date.parse(rec.savedAt) >= 10 * 60 * 1000;
   if (afterKey !== beforeKey || alerts.length || dead.length || stale) {
     rec.savedAt = new Date(now).toISOString();
     await saveAlerts(env, code, rec);
@@ -1267,7 +1324,7 @@ async function runAlertCron(env, now) {
   const stillActive = [];
   for (const code of idx.slice(0, ALERT_CRON_BUDGET)) {
     try {
-      const r = await tickGroup(env, code, now);
+      const r = await inGroup(code, () => tickGroup(env, code, now));
       groups++; sent += r.sent; alerts += r.alerts;
       stillActive.push(code);
     } catch (e) {
@@ -1287,6 +1344,7 @@ __name(runAlertCron, "runAlertCron");
 async function handleRecover(request, env, code) {
   let body;
   try { body = await request.json(); } catch { return err("Invalid JSON"); }
+  if (!plainRecord(body)) return err("Expected a JSON object");
   const raw = await env.SYNC_KV.get(`group:${code}`);
   if (!raw) return err("Group not found", 404);
   const group = JSON.parse(raw);
@@ -1301,6 +1359,7 @@ async function handleRecover(request, env, code) {
     if (!mRaw) return err("This device is not a member of that group.", 403);
     const m = JSON.parse(mRaw);
     if (!m.tokenHash || await hashStr(memberToken) !== m.tokenHash) return err("This device is not a member of that group.", 403);
+    if (idle === null) return err("Owner activity could not be verified.", 403);
     if (idle < RECOVERY_DORMANT_DAYS) {
       // Deliberately tells them how long is left. The honest answer to "can I take
       // this over" is "not yet, and here is when" — not a flat refusal they will
@@ -1313,8 +1372,7 @@ async function handleRecover(request, env, code) {
       }, 403);
     }
     via = "member";
-    m.role = "editor";
-    await env.SYNC_KV.put(`member:${code}:${deviceId}`, JSON.stringify(m), { expirationTtl: 60 * 60 * 24 * 400 });
+    // Ownership is conveyed only by the new admin token, never by a separate role write.
   }
 
   const adminToken = generateToken();
@@ -1342,7 +1400,7 @@ async function handleRecoverStatus(request, env, code) {
     idleDays: isFinite(idle) ? idle : null,
     requiredDays: RECOVERY_DORMANT_DAYS,
     memberRecoveryAvailable: idle >= RECOVERY_DORMANT_DAYS,
-    daysRemaining: Math.max(0, RECOVERY_DORMANT_DAYS - idle),
+    daysRemaining: idle === null ? null : Math.max(0, RECOVERY_DORMANT_DAYS - idle),
     recoveredAt: group.recoveredAt || null,
     recoveredBy: group.recoveredBy || null,
     recoveredVia: group.recoveredVia || null
@@ -1361,10 +1419,8 @@ var SHARE_TTL = 60 * 60 * 24 * 30;
 var BACKUP_TTL = 60 * 60 * 24 * 400;
 var SHARE_MAX_BYTES = 64 * 1024;
 var BACKUP_MAX_BYTES = 512 * 1024;
-var SHARE_DROP = ["username", "password", "apiKey", "notes"];
-// Writes are rate-limited per IP per hour. Reads are not: a KV write on every read
-// would cost more than the abuse it prevents, and backup ids carry 50 bits of
-// randomness in front of a passphrase.
+
+// Count new records and failed lookups. A successful lookup needs no counter write.
 async function rateLimit(env, request, bucket, max) {
   const ip = request.headers.get("CF-Connecting-IP") || "unknown";
   const key = `rl:${bucket}:${ip}:${Math.floor(Date.now() / 3600000)}`;
@@ -1373,23 +1429,75 @@ async function rateLimit(env, request, bucket, max) {
   await env.SYNC_KV.put(key, String(n + 1), { expirationTtl: 7200 });
   return true;
 }
-function cleanSharedApps(apps) {
-  return (Array.isArray(apps) ? apps : [])
-    .filter((a) => a && typeof a === "object" && typeof a.id === "string" && a.id !== SYNC_SETTINGS_ID)
-    .slice(0, 300)
-    .map((a) => { const o = { ...a }; for (const k of SHARE_DROP) delete o[k]; return o; });
+function plainRecord(value) {
+  return value && typeof value === "object" && !Array.isArray(value);
+}
+function publicFields(record, fields) {
+  const out = {};
+  for (const field of fields) {
+    if (typeof record[field] === "string") out[field] = record[field];
+  }
+  return out;
+}
+// Never turn a rejected catalog into an empty one. Clients interpret missing tiles as removals.
+function cleanSharedApps(apps, group = false) {
+  if (!Array.isArray(apps) || apps.length > (group ? 1001 : 300)) return null;
+  const result = [], ids = new Set();
+  for (const a of apps) {
+    if (!plainRecord(a) || typeof a.id !== "string" || !/^[a-zA-Z0-9_-]{1,60}$/.test(a.id) || Object.hasOwn(Object.prototype, a.id) || ids.has(a.id)) return null;
+    ids.add(a.id);
+    if (a.id === SYNC_SETTINGS_ID) {
+      if (!group) continue;
+      if (!plainRecord(a.settings)) return null;
+      const settings = publicFields(a.settings, ["tsHost", "tsProto", "homeIp", "jellyfinUrl"]);
+      if (["tsHost", "homeIp", "jellyfinUrl"].some(k => unsafeAddress(a.settings[k]))) return null;
+      if ("tsProto" in a.settings && !["http","https"].includes(a.settings.tsProto)) return null;
+      if ("groups" in a.settings && !Array.isArray(a.settings.groups)) return null;
+      if (Array.isArray(a.settings.groups)) {
+        const groupIds = new Set();
+        for (const g of a.settings.groups) {
+          if (!plainRecord(g) || typeof g.id !== "string" || !/^[a-zA-Z0-9_-]{1,60}$/.test(g.id) || groupIds.has(g.id)) return null;
+          groupIds.add(g.id);
+        }
+        settings.groups = a.settings.groups.filter(plainRecord).map(g => publicFields(g, ["id", "name", "emoji", "color"]));
+      }
+      result.push({ id: SYNC_SETTINGS_ID, name: "NAS Hub settings", address: "", settings });
+      continue;
+    }
+    if (unsafeAddress(a.address) || unsafeAddress(a.tsUrl) ||
+        a.protocol && !["http","https"].includes(a.protocol) ||
+        a.tsUrl && !/^https?:\/\//.test(a.tsUrl) ||
+        a.port != null && a.port !== "" && (!["number","string"].includes(typeof a.port) ||
+          !/^\d{1,5}$/.test(String(a.port)) || +a.port < 1 || +a.port > 65535)) return null;
+    const tile = publicFields(a, ["id", "name", "emoji", "color", "port", "cat", "desc", "address", "protocol", "tsUrl", "logo", "groupId"]);
+    if (Number.isInteger(a.port)) tile.port = String(a.port);
+    result.push(tile);
+  }
+  return result;
+}
+function unsafeAddress(value) {
+  if (value == null || value === "") return false;
+  if (typeof value !== "string" || /[\s\\@<>"']/.test(value)) return true;
+  if (value.length > 200 || !/^https?:\/\//.test(value) && /[/?#]/.test(value)) return true;
+  try {
+    const url = new URL(/^https?:\/\//i.test(value) ? value : "http://" + value);
+    return !!(url.username || url.password || url.port === "0");
+  } catch { return true; }
 }
 async function readLimited(request, max) {
   const text = await request.text();
-  if (text.length > max) return { tooBig: true };
-  try { return { body: JSON.parse(text) }; } catch { return { bad: true }; }
+  if (new TextEncoder().encode(text).length > max) return { tooBig: true };
+  try {
+    const body = JSON.parse(text);
+    return plainRecord(body) ? { body } : { bad: true };
+  } catch { return { bad: true }; }
 }
 async function handleShareCreate(request, env) {
   const r = await readLimited(request, SHARE_MAX_BYTES);
   if (r.tooBig) return err("That setup is too big for a short link", 413);
   if (r.bad) return err("Invalid JSON");
   const apps = cleanSharedApps(r.body.apps);
-  if (!apps.length) return err("Nothing to share");
+  if (!apps?.length) return err("Check the apps in this setup.");
   if (!await rateLimit(env, request, "share", 30)) return err("Too many share links from here. Try again in an hour.", 429);
   let code;
   for (let i = 0; i < 10; i++) {
@@ -1402,10 +1510,20 @@ async function handleShareCreate(request, env) {
   await env.SYNC_KV.put(`share:${code}`, JSON.stringify({ apps, created: now.toISOString(), expires }), { expirationTtl: SHARE_TTL });
   return json({ code, expires });
 }
-async function handleShareGet(env, code) {
-  const raw = await env.SYNC_KV.get(`share:${code}`);
+async function lookupLimited(request, env, bucket, key) {
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  const counter = `rl:${bucket}:${ip}:${Math.floor(Date.now()/3600000)}`;
+  if (Number(await env.SYNC_KV.get(counter)) >= GUESS_MAX) return { error: err("Too many attempts. Try again later.", 429) };
+  const raw = await env.SYNC_KV.get(key);
+  if (!raw) await rateLimit(env, request, bucket, GUESS_MAX);
+  return { raw };
+}
+async function handleShareGet(request, env, code) {
+  const { raw, error } = await lookupLimited(request, env, "share-read", `share:${code}`);
+  if (error) return error;
   if (!raw) return err("That share link has expired or never existed", 404);
   const rec = JSON.parse(raw);
+  if (!(Date.parse(rec.expires) > Date.now())) return err("That share link has expired", 404);
   return json({ apps: cleanSharedApps(rec.apps), created: rec.created, expires: rec.expires });
 }
 function validSealedBlob(b) {
@@ -1430,6 +1548,7 @@ async function handleBackupSave(request, env) {
     if (!auth?.startsWith("Bearer ") || await hashStr(auth.slice(7)) !== rec.writeTokenHash) {
       return err("Only the device that created this backup can update it", 403);
     }
+    if (JSON.stringify(rec.blob) !== JSON.stringify(body.blob)) rec.previous = rec.blob;
     rec.blob = body.blob;
     rec.updated = now;
     await env.SYNC_KV.put(`backup:${body.id}`, JSON.stringify(rec), { expirationTtl: BACKUP_TTL });
@@ -1447,11 +1566,12 @@ async function handleBackupSave(request, env) {
   await env.SYNC_KV.put(`backup:${id}`, JSON.stringify(rec), { expirationTtl: BACKUP_TTL });
   return json({ id, writeToken, updated: now });
 }
-async function handleBackupGet(env, id) {
-  const raw = await env.SYNC_KV.get(`backup:${id}`);
+async function handleBackupGet(request, env, id) {
+  const { raw, error } = await lookupLimited(request, env, "backup-read", `backup:${id}`);
+  if (error) return error;
   if (!raw) return err("No online backup with that ID", 404);
   const rec = JSON.parse(raw);
-  return json({ blob: rec.blob, updated: rec.updated });
+  return json({ blob: rec.blob, previous: rec.previous, updated: rec.updated });
 }
 async function handleBackupDelete(request, env, id) {
   const raw = await env.SYNC_KV.get(`backup:${id}`);
@@ -1521,12 +1641,15 @@ async function handleSpeedPost(request, env, code) {
   if (!a.deviceId) return err("Missing X-Device-Id", 400);
   let body;
   try { body = await request.json(); } catch { return err("Invalid JSON", 400); }
-  const list = Array.isArray(body && body.entries) ? body.entries.slice(0, SPEED_MAX_BATCH) : [];
+  if (!plainRecord(body)) return err("Expected a JSON object");
+  if (!Array.isArray(body.entries)) return err("Expected speed entries");
+  const list = body.entries.slice(0, SPEED_MAX_BATCH);
   const clean = list.map(sanitizeSpeedEntry).filter(Boolean);
   const key = `speed:${code}:${a.deviceId}`;
   const raw = await env.SYNC_KV.get(key);
   let have = [];
-  try { have = raw ? JSON.parse(raw).entries || [] : []; } catch { have = []; }
+  if (raw) have = JSON.parse(raw).entries;
+  if (!Array.isArray(have)) return err("Could not read the saved speed log", 422);
   // Same id from the same device REPLACES the stored entry — that is how an edit
   // (renamed room, GPS removed) reaches the other phones. The key is per-device, so
   // nobody can overwrite anybody else's entries.
@@ -1584,8 +1707,31 @@ async function handleSpeedDelete(request, env, code) {
 }
 __name(handleSpeedDelete, "handleSpeedDelete");
 
+// Serialize competing operations within this isolate. KV cannot coordinate other isolates.
+const pendingGroups = new Map();
+async function inGroup(code, operation) {
+  const prior = pendingGroups.get(code) || Promise.resolve();
+  const next = prior.then(operation, operation);
+  pendingGroups.set(code, next);
+  try { return await next; }
+  finally { if (pendingGroups.get(code) === next) pendingGroups.delete(code); }
+}
 var worker_default = {
   async fetch(request, env) {
+    const match = new URL(request.url).pathname.match(/^\/sync\/([A-Z0-9]{3}-[A-Z0-9]{3})(?:\/|$)/);
+    if (request.method === "POST" && request.body) {
+      const max = 1024 * 1024;
+      if (Number(request.headers.get("Content-Length")) > max) return err("Request too large", 413);
+      try {
+        const payload = await request.arrayBuffer();
+        if (payload.byteLength > max) return err("Request too large", 413);
+        request = new Request(request.url, { method: "POST", headers: request.headers, body: payload });
+      } catch { return err("Could not read the request"); }
+    }
+    if (match) return inGroup(match[1], () => worker_default.route(request, env));
+    return worker_default.route(request, env);
+  },
+  async route(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
     const method = request.method;
@@ -1598,38 +1744,39 @@ var worker_default = {
     try {
       // The app's "Save and test" asks this to be sure the address is a NAS Hub sync server.
       if (method === "GET" && path === "/") return json({ service: "nashub-sync", version: SERVER_VERSION });
-      if (method === "POST" && path === "/share") return handleShareCreate(request, env);
-      if (method === "GET" && shareMatch) return handleShareGet(env, shareMatch[1]);
-      if (method === "POST" && path === "/backup") return handleBackupSave(request, env);
-      if (method === "GET" && backupMatch) return handleBackupGet(env, backupMatch[1]);
-      if (method === "DELETE" && backupMatch) return handleBackupDelete(request, env, backupMatch[1]);
-      if (method === "POST" && path === "/sync/create") return handleCreate(request, env);
-      if (method === "GET" && code && !sub) return handleGet(request, env, code);
-      if (method === "POST" && code && sub === "publish") return handlePublish(request, env, code);
-      if (method === "GET" && code && sub === "members") return handleMembers(request, env, code);
-      if (method === "GET" && code && sub === "history") return handleHistory(request, env, code);
-      if (method === "POST" && code && sub === "restore") return handleRestore(request, env, code);
-      if (method === "POST" && code && sub === "member-role") return handleMemberRole(request, env, code);
-      if (method === "POST" && code && sub === "recover") return handleRecover(request, env, code);
-      if (method === "GET" && code && sub === "recover") return handleRecoverStatus(request, env, code);
-      if (method === "POST" && code && sub === "nas-token") return handleNasToken(request, env, code);
-      if (method === "POST" && code && sub === "nas") return handleNasPush(request, env, code);
-      if (method === "GET" && code && sub === "nas") return handleNasGet(request, env, code);
-      if (method === "POST" && code && sub === "speed") return handleSpeedPost(request, env, code);
-      if (method === "GET" && code && sub === "speed") return handleSpeedGet(request, env, code);
-      if (method === "DELETE" && code && sub === "speed") return handleSpeedDelete(request, env, code);
-      if (method === "GET" && code && sub === "alerts") return handleAlertsGet(request, env, code);
-      if (method === "POST" && code && sub === "alerts/subscribe") return handleAlertsSubscribe(request, env, code);
-      if (method === "DELETE" && code && sub === "alerts/subscribe") return handleAlertsUnsubscribe(request, env, code);
-      if (method === "POST" && code && sub === "alerts/prefs") return handleAlertsPrefs(request, env, code);
-      if (method === "POST" && code && sub === "alerts/test") return handleAlertsTest(request, env, code);
-      if (method === "POST" && code && sub === "transfer") return handleTransferStart(request, env, code);
-      if (method === "POST" && code && sub === "transfer/claim") return handleTransferClaim(request, env, code);
-      if (method === "DELETE" && code && sub === "transfer") return handleTransferCancel(request, env, code);
-      if (method === "DELETE" && code && !sub) return handleDelete(request, env, code);
+      if (method === "POST" && path === "/share") return await handleShareCreate(request, env);
+      if (method === "GET" && shareMatch) return await handleShareGet(request, env, shareMatch[1]);
+      if (method === "POST" && path === "/backup") return await handleBackupSave(request, env);
+      if (method === "GET" && backupMatch) return await handleBackupGet(request, env, backupMatch[1]);
+      if (method === "DELETE" && backupMatch) return await handleBackupDelete(request, env, backupMatch[1]);
+      if (method === "POST" && path === "/sync/create") return await handleCreate(request, env);
+      if (method === "GET" && code && !sub) return await handleGet(request, env, code);
+      if (method === "POST" && code && sub === "publish") return await handlePublish(request, env, code);
+      if (method === "GET" && code && sub === "members") return await handleMembers(request, env, code);
+      if (method === "GET" && code && sub === "history") return await handleHistory(request, env, code);
+      if (method === "POST" && code && sub === "restore") return await handleRestore(request, env, code);
+      if (method === "POST" && code && sub === "member-role") return await handleMemberRole(request, env, code);
+      if (method === "POST" && code && sub === "recover") return await handleRecover(request, env, code);
+      if (method === "GET" && code && sub === "recover") return await handleRecoverStatus(request, env, code);
+      if (method === "POST" && code && sub === "nas-token") return await handleNasToken(request, env, code);
+      if (method === "POST" && code && sub === "nas") return await handleNasPush(request, env, code);
+      if (method === "GET" && code && sub === "nas") return await handleNasGet(request, env, code);
+      if (method === "POST" && code && sub === "speed") return await handleSpeedPost(request, env, code);
+      if (method === "GET" && code && sub === "speed") return await handleSpeedGet(request, env, code);
+      if (method === "DELETE" && code && sub === "speed") return await handleSpeedDelete(request, env, code);
+      if (method === "GET" && code && sub === "alerts") return await handleAlertsGet(request, env, code);
+      if (method === "POST" && code && sub === "alerts/subscribe") return await handleAlertsSubscribe(request, env, code);
+      if (method === "DELETE" && code && sub === "alerts/subscribe") return await handleAlertsUnsubscribe(request, env, code);
+      if (method === "POST" && code && sub === "alerts/prefs") return await handleAlertsPrefs(request, env, code);
+      if (method === "POST" && code && sub === "alerts/test") return await handleAlertsTest(request, env, code);
+      if (method === "POST" && code && sub === "transfer") return await handleTransferStart(request, env, code);
+      if (method === "POST" && code && sub === "transfer/claim") return await handleTransferClaim(request, env, code);
+      if (method === "DELETE" && code && sub === "transfer") return await handleTransferCancel(request, env, code);
+      if (method === "DELETE" && code && !sub) return await handleDelete(request, env, code);
       return json({ error: "Not found" }, 404);
     } catch (e) {
-      console.error(e);
+      // Do not log the request URL, credentials or stored record contents.
+      console.error("NAS Hub request failed", method, e instanceof SyntaxError ? "Invalid JSON" : String(e?.message || "Unknown error").slice(0, 240));
       return json({ error: "Internal server error" }, 500);
     }
   },

@@ -26,7 +26,7 @@
 <p class="lead">This folder is the whole app: plain files, no database. Put them on any web server on your network and open the address in a browser. About 10 minutes.</p>
 
 <h2>1. Copy the folder to your NAS</h2>
-<p>Unzip this download and copy the folder to a share on your NAS, for example <code>/mnt/tank/apps/nashub</code> on TrueNAS. Keep the files together: <code>index.html</code>, <code>sw.js</code>, <code>manifest.json</code>, the two icons, and the <code>agent</code> and <code>help</code> folders.</p>
+<p>Unzip this download and copy the folder to a share on your NAS, for example <code>/mnt/tank/apps/nashub</code> on TrueNAS. Keep the files together: <code>index.html</code>, <code>sw.js</code>, <code>manifest.json</code>, the two icons, and the <code>agent</code>, <code>help</code>, <code>fonts</code> and <code>logos</code> folders.</p>
 
 <h2>2. Serve it with a small web server</h2>
 <p><strong>Docker (any NAS that runs containers):</strong> one line. Change the folder path to where you copied it, and <code>8080</code> to any free port.</p>
@@ -40,11 +40,11 @@
   <li>Add your apps, or import them from TrueNAS (Manage → Add apps → TrueNAS).</li>
   <li>Every feature is included. To use Group Sync, short share links or online backup, set up your own sync server (the <code>sync-server</code> folder of the source code) and enter its address under Manage, Sync and backup, Group Sync.</li>
 </ol>
-<div class="note"><strong>Plain http on your home network works for everything in the app, and it is the setup that can check local addresses like <code>http://192.168.x.x</code>.</strong> Two things browsers only allow over https: adding it to the Home Screen as an app, and down alerts on a phone. For those, put it behind https, for example with Tailscale (<code>tailscale serve 8080</code> on the NAS) or the reverse proxy you already use.</div>
+<div class="note">Use HTTPS for offline startup, phone alerts, biometric protection and encrypted online backups. Open the app online once and let installation finish. For a folder installation, use an address ending in a slash, such as <code>/nashub/</code>. Plain HTTP can check local HTTP addresses, but it leaves traffic unprotected.</div>
 
 <h2>4. Update to a new version</h2>
 <ol>
-  <li>Download the new zip from your account and unzip it.</li>
+  <li>Download the latest release zip from the project page and unzip it.</li>
   <li>Replace the files in the folder on your NAS with the new ones. Your apps and settings are kept: they live in each browser, not in these files.</li>
   <li>Open NAS Hub. It shows "New version ready"; tap it. If it doesn't, close the tab and open it again.</li>
 </ol>

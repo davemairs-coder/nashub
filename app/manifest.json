@@ -2,12 +2,12 @@
   "name": "NAS Hub",
   "short_name": "NAS Hub",
   "description": "Your personal NAS app launcher",
-  "start_url": "/",
+  "start_url": "./",
   "display": "standalone",
   "background_color": "#0E1116",
   "theme_color": "#0E1116",
   "orientation": "portrait-primary",
-  "scope": "/",
+  "scope": "./",
   "icons": [
     {
       "src": "icon192.png",

@@ -14,7 +14,7 @@ You need a free Cloudflare account and Node.js on a computer.
 4. Copy the `id` that command prints into `wrangler.toml`, replacing `PASTE-YOUR-KV-NAMESPACE-ID-HERE`.
 5. Publish: `npx wrangler deploy`
 
-Wrangler prints the address of your server, for example `https://nashub-sync.yourname.workers.dev`. Open it in a browser. You should see `{"service":"nashub-sync","version":"5.0.0"}`.
+Wrangler prints the address of your server, for example `https://nashub-sync.yourname.workers.dev`. Open it in a browser. You should see `{"service":"nashub-sync","version":"5.0.2"}`.
 
 ## Connect the app
 
@@ -39,6 +39,18 @@ For `VAPID_SUBJECT` enter `mailto:` followed by an email address you read. Push 
 - **Limits:** a group holds up to 999 devices and keeps its last 10 versions for rollback. A group that nobody touches for 400 days is removed by Cloudflare.
 - **Free plan:** Cloudflare's free plan allows 1,000 storage writes a day. A household with the bridge and alerts on stays well under that.
 - **Moving servers:** a group lives on one server. To move, set up the new server, leave the group, change the address and create the group again.
+
+## Storage and recovery
+
+A setup link shares addresses for 30 days. Treat the link and group code as private. Backups
+contain saved sign ins and are encrypted in the browser. The server keeps the current and
+previous encrypted copies under the same ID. Both expire 400 days after the last update.
+Deleting the backup removes both copies. Each copy needs the passphrase used when saving it.
+
+Requests for a group run in order within one worker instance. Workers KV can return older
+values to another instance and cannot make a read followed by a write atomic across locations.
+A simultaneous change on two instances can still be lost. Keep an independent backup before
+changing ownership or restoring history.
 
 ## Tests
 

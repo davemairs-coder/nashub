@@ -2,7 +2,7 @@
 import { chromium } from 'playwright';
 const base = process.argv[2] || 'http://127.0.0.1:8099/';
 const out = process.argv[3];
-const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome' });
+const b = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
 let failed = 0; const ok = (n, c) => { console.log((c ? 'PASS ' : 'FAIL ') + n); if (!c) failed++; };
 const mk = async () => {
   const p = await (await b.newContext({ viewport: { width: 390, height: 844 } })).newPage();

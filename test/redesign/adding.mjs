@@ -2,7 +2,7 @@
 // Usage: node test/redesign/adding.mjs [baseUrl]   (serve apps/nashub on 8099 first)
 import { chromium } from 'playwright';
 const base = process.argv[2] || 'http://127.0.0.1:8099/';
-const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome' });
+const b = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
 let fails = 0;
 const ok = (name, pass, detail = '') => { if (!pass) fails++; console.log((pass ? 'PASS ' : 'FAIL ') + name + (detail ? ' — ' + detail : '')); };
 
@@ -124,7 +124,11 @@ for (const [row, want, extra] of [['Find them for me', 'mg-add'], ['Paste a shar
   ok('every logo image loads', imgs.every(x => x[1]));
   ok('an app with no known logo keeps its simple icon', await p.evaluate(() => !document.querySelector('.qtile[data-app-id="custom-2"] img') && !!document.querySelector('.qtile[data-app-id="custom-2"] .plate svg, .qtile[data-app-id="custom-2"] .plate')));
   ok('a shared setup cannot point a logo at another file', await p.evaluate(() => cleanApp({ id: 'x', name: 'X', logo: '../../evil' }).logo === '' && cleanApp({ id: 'x', name: 'X', logo: 'plex' }).logo === 'plex' && cleanApp({ id: 'x', name: 'X', logo: 'none' }).logo === 'none'));
-  ok('logos are cached for offline use', await p.evaluate(async () => { const r = await fetch('sw.js'); const t = await r.text(); return /logos\/jellyfin\.svg/.test(t) && /cache\.addAll\(LOGOS\)/.test(t); }));
+  ok('logos are cached for offline use', await p.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+    for (let n = 0; n < 50; n++) { if (await caches.match('logos/jellyfin.svg') && await caches.match('logos/wireguard.svg')) return true; await new Promise(r => setTimeout(r, 100)); }
+    return false;
+  }));
   ok('no script errors', !p.errs.length, p.errs.slice(0, 2).join(' | '));
   await ctx.close();
 }

@@ -1,28 +1,40 @@
 // NAS Hub Service Worker
-// Cache name is tied to the app version so every release purges the old cache.
-const CACHE_NAME = "nashub-v5.0.3";
-
-// Only precache things that rarely change. index.html is deliberately NOT
-// precached — a stale app shell was the cause of home-screen PWAs never updating.
-const SHELL = ["/manifest.json"];
-// 4.16.0: the app's three typefaces ship with it, so they are kept for offline use from the first visit.
-// Relative paths, so a self-hosted copy in a sub-folder caches its own files.
+const CACHE_VERSION = "5.0.6";
+const scope = self.registration.scope;
+const scoped = path => new URL(path, scope).href;
+const prefix = "nashub-" + encodeURIComponent(scope) + "-v";
+const CACHE_NAME = prefix + CACHE_VERSION;
+const index = scoped("index.html");
+const isApp = url => [scope,index].includes(url.split(/[?#]/)[0]);
+const SHELL = ["manifest.json","icon192.png","icon512.png"];
 const LOGOS = ["logos/actual.svg", "logos/adguard.svg", "logos/audiobookshelf.svg", "logos/bazarr.svg", "logos/calibre.svg", "logos/docker.svg", "logos/emby.svg", "logos/filebrowser.svg", "logos/firefly.svg", "logos/frigate.svg", "logos/gitea.svg", "logos/gitlab.svg", "logos/glinet.svg", "logos/grafana.svg", "logos/homeassistant.svg", "logos/homebox.svg", "logos/immich.svg", "logos/jellyfin.svg", "logos/jellyseerr.svg", "logos/lidarr.svg", "logos/mealie.svg", "logos/navidrome.svg", "logos/nextcloud.svg", "logos/nginxpm.svg", "logos/nodered.svg", "logos/openwrt.svg", "logos/overseerr.svg", "logos/paperless.svg", "logos/photoprism.svg", "logos/pihole.svg", "logos/plex.svg", "logos/portainer.svg", "logos/prowlarr.svg", "logos/proxmox.svg", "logos/qbittorrent.svg", "logos/radarr.svg", "logos/readarr.svg", "logos/sabnzbd.svg", "logos/sonarr.svg", "logos/syncthing.svg", "logos/synology.svg", "logos/tailscale.svg", "logos/tautulli.svg", "logos/traefik.svg", "logos/transmission.svg", "logos/truenas.svg", "logos/unifi.svg", "logos/unraid.svg", "logos/uptime-kuma.svg", "logos/vaultwarden.svg", "logos/wireguard.svg"];
 const FONTS = ["fonts/ibm-plex-mono-latin-400-normal.woff2", "fonts/ibm-plex-mono-latin-500-normal.woff2", "fonts/instrument-sans-latin-400-normal.woff2", "fonts/instrument-sans-latin-500-normal.woff2", "fonts/instrument-sans-latin-600-normal.woff2", "fonts/instrument-sans-latin-700-normal.woff2", "fonts/syne-latin-700-normal.woff2"];
 
-// A new worker waits until the page asks it to take over (the green "New version ready" banner),
-// so an update never reloads the app under someone's fingers. (BUG-NH-006)
+const assets = [...SHELL,...FONTS,...LOGOS].map(scoped);
+async function appPage(response) {
+  if (!response.ok || response.redirected || response.status !== 200 ||
+      !/^text\/html\b/i.test(response.headers.get("Content-Type") || "")) return false;
+  const html = await response.clone().text();
+  return html.includes("<title>NAS Hub</title>") && html.includes("const APP_VERSION=") && /<\/html>\s*$/i.test(html);
+}
+
+// Wait for a complete page before replacing the previous installation.
 self.addEventListener("install", event => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => Promise.all([cache.addAll(SHELL).catch(() => {}), cache.addAll(FONTS).catch(() => {}), cache.addAll(LOGOS).catch(() => {})]))
-  );
+  event.waitUntil((async () => {
+    const page = await fetch(scope,{cache:"reload",redirect:"error"});
+    if (!await appPage(page)) throw Error("Missing NAS Hub page");
+    const cache = await caches.open(CACHE_NAME);
+    await cache.put(index,page);
+    await Promise.all(assets.map(url => cache.add(url).catch(() => {})));
+  })());
 });
 
 self.addEventListener("activate", event => {
   event.waitUntil(
     caches.keys()
       .then(keys => Promise.all(
-        keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))
+        keys.filter(k => (k.startsWith(prefix) && k !== CACHE_NAME) ||
+          /^nashub-v[0-9]+(?:\.[0-9]+)*$/.test(k)).map(k => caches.delete(k))
       ))
       .then(() => self.clients.claim())
   );
@@ -34,37 +46,33 @@ self.addEventListener("message", event => {
 });
 
 self.addEventListener("fetch", event => {
-  const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin) return;
-
-  // Navigation: always network-first. Cache is an OFFLINE FALLBACK ONLY.
-  if (event.request.mode === "navigate") {
-    event.respondWith(
-      fetch(event.request)
-        .then(response => {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then(c => c.put("/index.html", clone)).catch(() => {});
+  const request = event.request;
+  if (request.method !== "GET") return;
+  if (request.mode === "navigate" && isApp(request.url)) {
+    event.respondWith((async () => {
+      let response;
+      try {
+        response = await fetch(request);
+        if (await appPage(response)) {
+          try { await (await caches.open(CACHE_NAME)).put(index,response.clone()); } catch {}
           return response;
-        })
-        .catch(() => caches.match("/index.html"))
-    );
-    return;
+        }
+      } catch {}
+      try {
+        const saved = await (await caches.open(CACHE_NAME)).match(index);
+        if (saved) return saved;
+      } catch {}
+      return response || new Response("Open NAS Hub online once before using it offline.",{status:503});
+    })());
+  } else if (assets.includes(request.url)) {
+    event.respondWith((async () => {
+      try {
+        const saved = await (await caches.open(CACHE_NAME)).match(request);
+        if (saved) return saved;
+      } catch {}
+      return fetch(request);
+    })());
   }
-
-  // Never cache the service worker itself
-  if (url.pathname.endsWith("/sw.js")) return;
-
-  event.respondWith(
-    caches.match(event.request).then(cached => {
-      if (cached) return cached;
-      return fetch(event.request).then(response => {
-        if (!response || response.status !== 200 || response.type !== "basic") return response;
-        const clone = response.clone();
-        caches.open(CACHE_NAME).then(c => c.put(event.request, clone)).catch(() => {});
-        return response;
-      });
-    })
-  );
 });
 
 // ── Down alerts ─────────────────────────────────────────────────────────────
@@ -81,22 +89,22 @@ self.addEventListener("push", event => {
     tag: d.tag || d.kind || "nashub",
     renotify: true,
     requireInteraction: !!d.critical,
-    icon: "/icon192.png",
-    badge: "/icon192.png",
-    data: { kind: d.kind || "", url: d.kind === "pool" ? "/?go=truenas" : "/" }
+    icon: scoped("icon192.png"),
+    badge: scoped("icon192.png"),
+    data: { kind: d.kind || "", url: d.kind === "pool" ? scoped("?go=truenas") : scope }
   }));
 });
 
 self.addEventListener("notificationclick", event => {
   event.notification.close();
-  const target = (event.notification.data && event.notification.data.url) || "/";
+  const target = event.notification.data?.kind === "pool" ? scoped("?go=truenas") : scope;
   event.waitUntil((async () => {
     const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     // Focus the app if it is already open rather than stacking another copy.
     for (const c of all) {
-      if (c.url.includes(self.location.origin)) {
+      if (isApp(c.url)) {
         await c.focus();
-        if ("navigate" in c && target !== "/") { try { await c.navigate(target); } catch (e) {} }
+        if ("navigate" in c && target !== scope) { try { await c.navigate(target); } catch (e) {} }
         return;
       }
     }
@@ -109,6 +117,6 @@ self.addEventListener("notificationclick", event => {
 self.addEventListener("pushsubscriptionchange", event => {
   event.waitUntil((async () => {
     const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    for (const c of all) c.postMessage({ type: "PUSH_SUB_CHANGED" });
+    for (const c of all) if (isApp(c.url)) c.postMessage({ type: "PUSH_SUB_CHANGED" });
   })());
 });

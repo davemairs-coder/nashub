@@ -2,6 +2,54 @@
 
 Newest first. Started at 4.16.0.
 
+## 5.0.6 (December 22, 2026)
+
+Bigger text and buttons on the older screens. Search, the app sheet, the log viewer, Jellyfin, Group Sync, TrueNAS, Speed Log, Share, the scanner and the import preview used text as small as 10 to 13 px. Labels, badges and small notes are now at least 14 px, and explanation paragraphs at least 16 px (the DDS floors). Logs and the TrueNAS commands to copy stay at 14 px so long lines still fit.
+
+Buttons that were 36 to 44 px tall are now 48 px: the app sheet's group pills, Add and close buttons, the log viewer's Back and Copy, Stay in kid mode, the search rows, the Speed Log places and the group icon picker.
+
+Explanation paragraphs on TrueNAS, Jellyfin, Group Sync and Speed Log are in the normal text color instead of link blue, so they no longer look tappable.
+
+## 5.0.5 (December 18, 2026)
+
+Editor updates no longer delay group recovery. Viewers can discard unsent changes to resume sync. The app clears old offline copies and allows for small clock differences when checking NAS reports. Bridge setup explains when to use a numeric IP address.
+
+Shared setups keep saved sign ins with their original addresses. Jellyfin waits for you to save connection changes. Online backups remember their server. Server messages display as text and stay visible for six seconds.
+
+You can accept an address change and clear the old sign in, or keep your address. Spreadsheet imports identify skipped rows. Older backups accept saved service addresses, and you can replace a missing online backup. A failed invite leaves your sync server unchanged. Sync server 5.0.2 shares only approved fields in setups and history.
+
+Editors can keep their own address without changing the group address. A group owner can replace a damaged app list or restore a working version.
+
+The device lock now protects saved sign ins when you edit an app, open connection settings or export passwords. Turning it off while keeping passwords requires authentication. If your phone loses access to the lock, you can erase saved passwords and API keys while keeping your apps and addresses. Private backups warn you before you copy or download them. Short setup links include the sync server and ask before contacting a different server.
+
+Interrupted restores roll back to the previous setup. NAS Hub checks backup records and duplicate apps before importing. Repeated background sync errors stay quiet until sync works again. Sync server 5.0.2 rejects invalid request bodies.
+
+Repair app list keeps the original on your device and restores readable apps and groups. Packs skip repeated apps. Spreadsheet notes update when the column is present.
+
+Sync keeps pending edits through a restart. You can review conflicts during manual sync. Server 5.0.2 keeps the previous encrypted backup, replaces older transfer codes and checks owner activity before recovery.
+
+Offline startup and alerts follow the installation folder. Phone controls have larger targets and visible keyboard focus. The bridge agent 1.1.1 protects its settings before writing tokens. Old NAS reports stop counting as current.
+
+**Phone screen check (December 22, 2026, before release).** All 69 screens and states were photographed at iPhone and Android widths, in light and dark.
+
+- Back closes an open app sheet on Home. It used to leave the app.
+- An app keeps its logo and shape while you drag it, and the Done bar is no longer hidden in the demo.
+- Pop-up messages are centered. The spreadsheet preview fits the screen. An empty Home has an "Add apps" button. Status no longer says "all answering" while it is still checking.
+- Kid mode, Jellyfin, the scanner, Speed Log and group members use the light theme's colors. Spelling is American, so the spreadsheet column is now "Color"; the old "Colour" still imports.
+- Every field has a label for screen readers, and questions keep the keyboard focus when the app redraws.
+- Tests: `share-link-xss.mjs` runs to the end with the stricter address check and exits with an error if an attack works. New: `redesign/all-screens.mjs` and `redesign/gestures.mjs`. The redesign tests use Playwright's own browser; set `CHROME` to use another.
+
+## 5.0.4 — 2026-12-11 — the floating search bar no longer shows app names peeking out around it on small phones
+
+Found by the design system screen check (2026-12-05): at 360 x 800 in demo mode, "TrueNAS" sat under the + button and the third row's names under the search bar on the first screen.
+
+**Why:** the search bar and + button float over the app grid. On a narrow phone the last visible row landed right behind them, so bits of the names showed in the gaps beside and above the buttons.
+
+- **A fade behind the bar.** The page colour fades in over the 28 px above the bar and fills the space to the bottom edge, across the whole width, so whatever scrolls under the bar is hidden cleanly instead of half showing. Phones only (narrower than 700 px); it never takes taps.
+- **Bottom space follows the bar.** The Home page's space under the last row is now worked out from where the bar sits (its distance from the bottom, its 52 px height and 40 px more), so in demo mode, where the bar sits higher above the demo banner, the last row still scrolls fully clear of it.
+- Tests: new `test/home-bar-clearance.mjs` (no browser needed) checks the bottom space, the demo class and the fade. `test/join-without-server.mjs` now accepts 5.0.3 or later.
+- Version 5.0.4 in `index.html` and the `sw.js` cache name.
+
 ## 5.0.3 — 2026-11-26 — family can join from the invite link, and the Join screen says so
 
 Asked for by Dave (2026-11-26): a family member who tapped "Join with a sync code" on the welcome screen hit "Set your sync server first" and a box asking for a workers.dev address.

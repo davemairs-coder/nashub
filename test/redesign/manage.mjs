@@ -2,7 +2,7 @@
 // Usage: node test/redesign/manage.mjs [baseUrl]   (serve apps/nashub on 8099 first)
 import { chromium } from 'playwright';
 const base = process.argv[2] || 'http://127.0.0.1:8099/';
-const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome' });
+const b = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
 let fails = 0;
 const ok = (name, pass, detail = '') => { if (!pass) fails++; console.log((pass ? 'PASS ' : 'FAIL ') + name + (detail ? ' — ' + detail : '')); };
 const view = p => p.evaluate(() => S.view);
@@ -72,7 +72,9 @@ const code = await page.evaluate(() => backupCode());
 await page.fill('#restore-txt', code);
 await page.click('.restore-sheet .mg-btn.primary'); await page.waitForTimeout(150);
 ok('Restore asks first, in the app\'s own sheet', await page.isVisible('.ask-sheet') && /Restore backup from/.test(await page.textContent('#ask-h')));
-ok('the ask sheet is an alert dialog with focus on its button', await page.evaluate(() => !!document.querySelector('.ask-sheet[role=alertdialog]') && document.activeElement.classList.contains('ask-ok')));
+// Restore replaces what is on the phone, so the focus starts on Cancel. It has to survive a redraw behind the sheet.
+await page.evaluate(() => render()); await page.waitForTimeout(400);
+ok('the ask sheet is an alert dialog with focus on Cancel, still there after a redraw', await page.evaluate(() => !!document.querySelector('.ask-sheet[role=alertdialog]') && document.activeElement.classList.contains('ask-no')));
 await page.click('.ask-no'); await page.waitForTimeout(150);
 ok('Cancel restores nothing', await page.evaluate(() => !document.querySelector('.ask-sheet')) && page.url().includes('demo=1'));
 

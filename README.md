@@ -59,6 +59,10 @@ Download the zip from the [Releases](../../releases) page, unzip it, and serve t
 
 A note on addresses: browsers do not let a secure page (`https://`) check or open plain `http://` addresses in the background. Running NAS Hub from your own server over `http://` on your home network avoids that, and is the main reason to host it yourself.
 
+For offline startup, use HTTPS and open the app online once. When serving a folder, use its
+trailing slash. Separate folders have separate caches but share browser settings on the same
+origin. Use separate origins for independent setups.
+
 ## Update
 
 - **Docker:** `docker pull nashubapp/nashub:latest`, then remove and start the container again (or `docker compose pull && docker compose up -d`).

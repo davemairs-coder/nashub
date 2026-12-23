@@ -2,7 +2,7 @@
 // Usage: node test/redesign/home.mjs [baseUrl]   (serve apps/nashub on 8099 first)
 import { chromium } from 'playwright';
 const base = process.argv[2] || 'http://127.0.0.1:8099/';
-const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome' });
+const b = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
 let fails = 0;
 const ok = (name, pass, detail = '') => { if (!pass) fails++; console.log((pass ? 'PASS ' : 'FAIL ') + name + (detail ? ' — ' + detail : '')); };
 const page = await b.newPage({ viewport: { width: 390, height: 844 } });

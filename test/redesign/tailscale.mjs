@@ -1,7 +1,7 @@
 // Tailscale split (4.21.0): settings screen and a separate setup guide.
 import { chromium } from 'playwright';
 const base = process.argv[2] || 'http://127.0.0.1:8099/';
-const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome' });
+const b = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
 let fails = 0;
 const ok = (n, p, d = '') => { if (!p) fails++; console.log((p ? 'PASS ' : 'FAIL ') + n + (d ? ' — ' + d : '')); };
 const p = await (await b.newContext({ viewport: { width: 390, height: 844 } })).newPage(); p.setDefaultTimeout(8000);

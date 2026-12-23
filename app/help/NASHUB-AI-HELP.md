@@ -154,10 +154,9 @@ app detects this and says so.
 phone with the screen off is not checking anything. That is what **Down alerts** are
 for: the checking moves to the NAS and the server.
 
-**Wall #6 — The self-hosted copy loads two things from the internet:** Google Fonts
-(cosmetic) and the spreadsheet library. On a network with no internet, fonts fall back and
-**Excel/CSV import-export shows "Spreadsheet tools are still loading" forever.** Everything
-else works offline.
+**Wall #6. Offline use.** Fonts and logos are bundled. On HTTPS, open the app online once
+and let installation finish before going offline. The spreadsheet library needs internet
+access for Excel files. CSV import works locally. Sync, alerts and online backup need a server.
 
 **Wall #7 — Sync needs your own sync server.** Group Sync, short share links, online backup,
 the NAS bridge and down alerts all go through a sync server the user sets up once (free on
@@ -284,8 +283,12 @@ version is no longer needed and is ignored.
   stored on the NAS Hub server for 400 days from the last save. The server only ever holds
   ciphertext. Restoring needs the 10-character **backup ID** shown on the panel *and* the
   passphrase. **A forgotten passphrase cannot be recovered by anyone**, including support.
-  Only the device that created a backup can update or delete it; any device can restore it.
+  Only the device that created a backup can update or delete it. Any device can restore it.
+  Server 5.0.2 also keeps the previous encrypted copy with its original passphrase.
+  Both copies are removed when the backup is deleted.
   Needs a secure page, so it is unavailable on a plain-`http://` self-hosted copy.
+- **Repair app list** keeps a private original on the device and restores readable rows.
+  The first readable copy of a repeated ID wins. Review saved addresses before sharing.
 - **Face ID / Touch ID lock:** when on, it is asked for before revealing a password (in the
   quick-actions panel or with 👁 on Edit), and before *Copy for Excel*, *Save .xlsx*, *Copy
   backup code*, *Save .json* and saving an online backup, because all of those contain
@@ -412,7 +415,7 @@ a bridge problem, include the output of `python3 /root/nashub-agent.py check`.
 
 ---
 
-*NAS Hub AI Help File — written for app version 4.10.8 and agent 1.0.0, September 2026; screens (sections 2 and 3) updated for the 4.21.0 redesign; licence removed and self-hosted sync added for 5.0.0 (agent 1.1.0), November 2026.
+*NAS Hub AI Help File — written for app version 4.10.8 and agent 1.0.0, September 2026; screens (sections 2 and 3) updated for the 4.21.0 redesign; licence removed and self-hosted sync added for 5.0.0 (agent 1.1.0), November 2026. Recovery, offline use and backups updated for app 5.0.5, server 5.0.2 and agent 1.1.1.
 Generated from the application source, not from documentation about it. If the version at
 the top of your app is newer, check `https://app.nashubapp.com/help/NASHUB-AI-HELP.md` for
 the current file.*

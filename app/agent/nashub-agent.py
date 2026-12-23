@@ -35,6 +35,9 @@ Requires python3 and nothing else. TrueNAS SCALE ships python3 — its own
 middleware is written in it — so there is nothing to install.
 """
 
+import ipaddress
+import tempfile
+import urllib.parse
 import json
 import os
 import ssl
@@ -44,7 +47,7 @@ import time
 import urllib.error
 import urllib.request
 
-AGENT_VERSION = "1.1.0"
+AGENT_VERSION = "1.1.1"
 CONF_PATHS = [
     os.path.expanduser("~/.nashub-agent.conf"),
     "/root/.nashub-agent.conf",
@@ -293,7 +296,38 @@ def shrink(report):
     return json.dumps(report, separators=(",", ":")), True
 
 
+def valid_server(value):
+    if not value or any(c.isspace() or c in "\\?#" for c in value):
+        return False
+    try:
+        url = urllib.parse.urlsplit(value)
+        if not url.hostname or url.username is not None or url.port == 0:
+            return False
+        if url.scheme == "https":
+            return True
+        if url.scheme != "http":
+            return False
+        if url.hostname == "localhost":
+            return True
+        address = ipaddress.ip_address(url.hostname)
+        return address.is_loopback or any(address in ipaddress.ip_network(net) for net in
+                                          ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
+    except ValueError:
+        return False
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+SERVER_HINT = "Use HTTPS for a server name like nas.local. For HTTP, enter a numeric private IP address such as http://192.168.1.10."
+
+
 def push(cfg, report):
+    if not valid_server(cfg.get("NASHUB_API")):
+        raise ValueError(SERVER_HINT)
+    opener = urllib.request.build_opener(NoRedirect)
     body, trimmed = shrink(report)
     url = "%s/sync/%s/nas" % (cfg["NASHUB_API"].rstrip("/"), cfg["NASHUB_CODE"])
     req = urllib.request.Request(url, data=body.encode("utf-8"), method="POST", headers={
@@ -307,7 +341,7 @@ def push(cfg, report):
     last = None
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            with opener.open(req, timeout=TIMEOUT) as r:
                 return json.loads(r.read().decode("utf-8", "replace")), trimmed
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")[:200]
@@ -405,25 +439,40 @@ def cmd_install(cfg, args):
         cfg["NASHUB_API"] = args[2]
     if not cfg.get("NASHUB_API"):
         cfg["NASHUB_API"] = input("Your sync server address (https://...): ").strip()
-    if not cfg["NASHUB_API"].startswith(("https://", "http://")):
-        print("The sync server address must start with https:// (the app shows it under Sync).")
+    if not valid_server(cfg["NASHUB_API"]):
+        print(SERVER_HINT)
         return 2
     if not code or not token:
         print("Both a group code and an agent token are needed. The app shows both:")
         print("Manage → Add apps → TrueNAS → Set up the NAS bridge.")
         return 2
     target = CONF_PATHS[1] if os.access("/root", os.W_OK) else CONF_PATHS[0]
-    with open(target, "w") as f:
-        f.write("# NAS Hub bridge agent. This file holds a password-equivalent token.\n")
-        f.write("NASHUB_CODE=%s\n" % code)
-        f.write("NASHUB_TOKEN=%s\n" % token)
-        f.write("NASHUB_API=%s\n" % cfg["NASHUB_API"])
-        if cfg.get("NASHUB_TN_KEY"):
-            f.write("NASHUB_TN_KEY=%s\n" % cfg["NASHUB_TN_KEY"])
+    if any(len(v.splitlines()) != 1 or v != v.strip() for v in (code, token, cfg.get("NASHUB_TN_KEY") or "unused")):
+        print("Check the group code and tokens for extra lines.")
+        return 2
+    temp = None
     try:
-        os.chmod(target, 0o600)
-    except Exception:
-        pass
+        # NamedTemporaryFile creates a private file exclusively in the same directory.
+        with tempfile.NamedTemporaryFile(mode="w", dir=os.path.dirname(target), delete=False) as f:
+            temp = f.name
+            os.fchmod(f.fileno(), 0o600)
+            f.write("# NAS Hub bridge agent. This file holds a password-equivalent token.\n")
+            f.write("NASHUB_CODE=%s\n" % code)
+            f.write("NASHUB_TOKEN=%s\n" % token)
+            f.write("NASHUB_API=%s\n" % cfg["NASHUB_API"])
+            if cfg.get("NASHUB_TN_KEY"):
+                f.write("NASHUB_TN_KEY=%s\n" % cfg["NASHUB_TN_KEY"])
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp, target)
+    except OSError:
+        if temp:
+            try:
+                os.unlink(temp)
+            except OSError:
+                pass
+        print("Could not save private settings. Check folder permissions and free space.")
+        return 1
     here = os.path.abspath(sys.argv[0])
     print("Wrote %s (mode 600)\n" % target)
     print("Now add this in TrueNAS under Data Protection → Cron Jobs → Add,")
